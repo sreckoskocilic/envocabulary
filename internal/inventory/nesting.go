@@ -238,3 +238,13 @@ func isBlank(c byte) bool { return c == ' ' || c == '\t' }
 func isWordByte(c byte) bool {
 	return c == '_' || c == '!' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
+
+func EmbeddedLines(lines []string) []bool {
+	var n nesting
+	out := make([]bool, len(lines))
+	for i, line := range lines {
+		out[i] = n.quote != 0 || len(n.heredocs) > 0
+		n.scan(line)
+	}
+	return out
+}

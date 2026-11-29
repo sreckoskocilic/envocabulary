@@ -143,26 +143,80 @@ func TestFindNoDuplicatesReturnsEmpty(t *testing.T) {
 }
 
 func TestLoserSet(t *testing.T) {
+	files := []inventory.File{{Path: "/a", Lines: []string{
+		"X=1",
+		`echo "$X"`,
+		"X=2",
+		"# note",
+		"",
+		"Y=1",
+		"X=3",
+	}}}
 	groups := []Group{
 		{
 			Kind: inventory.KindExport, Name: "X",
-			Winner: Occurrence{File: "/a", Line: 30, TopLevel: true},
+			Winner: Occurrence{File: "/a", Name: "X", Line: 7, TopLevel: true},
 			Losers: []Occurrence{
-				{File: "/a", Line: 10, TopLevel: true},
-				{File: "/a", Line: 20, TopLevel: true},
-				{File: "/a", Line: 25},
+				{File: "/a", Name: "X", Line: 1, TopLevel: true},
+				{File: "/a", Name: "X", Line: 3, TopLevel: true},
 			},
 		},
 	}
-	set := LoserSet(groups)
-	if len(set) != 2 {
-		t.Errorf("expected 2 loser entries, nested line 25 excluded; got %d", len(set))
+	set := LoserSet(groups, files)
+	if len(set) != 1 {
+		t.Fatalf("only line 3 has nothing but plain definitions before the winner; got %v", set)
 	}
-	if _, ok := set[Key("/a", 10)]; !ok {
-		t.Errorf("expected /a:10 in loser set")
+	if _, ok := set[Key("/a", 3)]; !ok {
+		t.Errorf("expected /a:3 in loser set")
 	}
-	if _, ok := set[Key("/a", 20)]; !ok {
-		t.Errorf("expected /a:20 in loser set")
+}
+
+func TestRemovable(t *testing.T) {
+	lines := []string{
+		`export ZSH="$HOME/.oh-my-zsh"`,
+		"source $ZSH/oh-my-zsh.sh",
+		`export ZSH="$HOME/.oh-my-zsh"`,
+		"export EDITOR=vim; echo hi",
+		"alias g=git",
+		"export EDITOR=vim",
+		"export PAGER=less",
+		"export LESS=-R",
+		"# comment",
+		"export PAGER=less",
+		"export A=1",
+		"echo $A",
+		"export A=1",
+	}
+	at := func(name string, line int) Occurrence {
+		return Occurrence{File: "/z/.zshrc", Name: name, Line: line, TopLevel: true}
+	}
+	tests := []struct {
+		name          string
+		winner, loser Occurrence
+		lines         []string
+		wantOK        bool
+		wantLine      int
+	}{
+		{"source reads the var in between", at("ZSH", 3), at("ZSH", 1), lines, false, 2},
+		{"loser line runs a command", at("EDITOR", 6), at("EDITOR", 4), lines, false, 4},
+		{"only definitions and comments between", at("PAGER", 10), at("PAGER", 7), lines, true, 0},
+		{"plain command between", at("A", 13), at("A", 11), lines, false, 12},
+		{
+			"other startup files run between",
+			Occurrence{File: "/z/.zlogin", Name: "X", Line: 1, TopLevel: true},
+			Occurrence{File: "/z/.zprofile", Name: "X", Line: 1, TopLevel: true},
+			nil, false, 0,
+		},
+		{"not overridden", at("PAGER", 10), Occurrence{File: "/z/.zshrc", Name: "PAGER", Line: 7}, lines, false, 0},
+		{"lines missing", at("PAGER", 10), at("PAGER", 7), nil, false, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			b, ok := Removable(tc.winner, tc.loser, tc.lines)
+			if ok != tc.wantOK || b.Line != tc.wantLine {
+				t.Errorf("Removable = %+v, %v; want line %d, %v", b, ok, tc.wantLine, tc.wantOK)
+			}
+		})
 	}
 }
 

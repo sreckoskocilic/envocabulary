@@ -3,241 +3,285 @@ package report
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
-	"github.com/sreckoskocilic/envocabulary/internal/dangling"
 	"github.com/sreckoskocilic/envocabulary/internal/inventory"
+	"github.com/sreckoskocilic/envocabulary/internal/model"
+	"github.com/sreckoskocilic/envocabulary/internal/pathentry"
 )
 
-func testFiles() []inventory.File {
-	return []inventory.File{
-		{Path: "/home/u/.zprofile", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "EDITOR", Line: 3, Value: "nvim", TopLevel: true},
-			{Kind: inventory.KindExport, Name: "GOPATH", Line: 5, Value: "$HOME/go", TopLevel: true},
-			{Kind: inventory.KindExport, Name: "JAVA_HOME", Line: 8, Value: "/usr/local/java11", TopLevel: true},
-		}},
-		{Path: "/home/u/.zlogin", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "EDITOR", Line: 2, Value: "nvim", TopLevel: true},
-			{Kind: inventory.KindExport, Name: "JAVA_HOME", Line: 10, Value: "/opt/openjdk", TopLevel: true},
-			{Kind: inventory.KindAlias, Name: "ll", Line: 15, Value: "ls -lA", TopLevel: true},
-		}},
-		{Path: "/home/u/.zshrc.old", Role: inventory.RoleOrphan, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "OLD_VAR", Line: 1, Value: "stale"},
-			{Kind: inventory.KindAlias, Name: "gp", Line: 3, Value: "git push"},
-		}},
+func parseFiles(t *testing.T, srcs ...string) []inventory.File {
+	t.Helper()
+	files := make([]inventory.File, 0, len(srcs)/2)
+	for i := 0; i < len(srcs); i += 2 {
+		items, lines, err := inventory.ParseLines(strings.NewReader(srcs[i+1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, inventory.File{Path: srcs[i], Role: inventory.RoleCanonicalZsh, Items: items, Lines: lines})
+	}
+	return files
+}
+
+func rows(found []Finding) map[string]string {
+	m := map[string]string{}
+	for _, f := range found {
+		m[f.Where] = f.Action + " | " + f.Line + " | " + f.Note
+	}
+	return m
+}
+
+func checkRows(t *testing.T, found []Finding, want map[string]string) {
+	t.Helper()
+	got := rows(found)
+	if len(got) != len(want) {
+		t.Errorf("got %d rows, want %d: %+v", len(got), len(want), found)
+	}
+	for where, w := range want {
+		if got[where] != w {
+			t.Errorf("%s:\n got %q\nwant %q", where, got[where], w)
+		}
 	}
 }
 
-func TestBuildSafeEntries(t *testing.T) {
-	r := Build(testFiles())
-	if len(r.Safe) != 1 {
-		t.Fatalf("expected 1 safe entry, got %d: %+v", len(r.Safe), r.Safe)
-	}
-	if !strings.Contains(r.Safe[0].Definition, "EDITOR") {
-		t.Errorf("expected EDITOR in safe, got %q", r.Safe[0].Definition)
-	}
-}
-
-func TestBuildReviewEntries(t *testing.T) {
-	r := Build(testFiles())
-	if len(r.Review) != 1 {
-		t.Fatalf("expected 1 review entry, got %d: %+v", len(r.Review), r.Review)
-	}
-	if !strings.Contains(r.Review[0].Definition, "JAVA_HOME") {
-		t.Errorf("expected JAVA_HOME in review, got %q", r.Review[0].Definition)
-	}
-	if r.Review[0].ActiveValue != "/opt/openjdk" {
-		t.Errorf("expected active value /opt/openjdk, got %q", r.Review[0].ActiveValue)
+func TestBuild_NoEffect(t *testing.T) {
+	r := Build(parseFiles(t, "/home/u/.zshrc", strings.Join([]string{
+		"export PAGER=less",
+		"export LESS=-R",
+		"# comment",
+		"export PAGER=more",
+		"X=1",
+		"X=2",
+		"export EMPTY=",
+		"export EMPTY=",
+	}, "\n")))
+	checkRows(t, r.NoEffect, map[string]string{
+		"/home/u/.zshrc:1": "delete | export PAGER=less | replaced by /home/u/.zshrc:4",
+		"/home/u/.zshrc:5": "delete | X=1 | replaced by /home/u/.zshrc:6",
+		"/home/u/.zshrc:7": "delete | export EMPTY= | replaced by /home/u/.zshrc:8",
+	})
+	if len(r.Multiple) != 0 {
+		t.Errorf("nothing left to review; got %+v", r.Multiple)
 	}
 }
 
-func TestBuildOrphans(t *testing.T) {
-	r := Build(testFiles())
-	if len(r.Orphans) != 1 {
-		t.Fatalf("expected 1 orphan file, got %d: %+v", len(r.Orphans), r.Orphans)
-	}
-	if !strings.Contains(r.Orphans[0].Summary, "1 export") {
-		t.Errorf("expected '1 export' in summary, got %q", r.Orphans[0].Summary)
-	}
-	if !strings.Contains(r.Orphans[0].Summary, "1 alias") {
-		t.Errorf("expected '1 alias' in summary, got %q", r.Orphans[0].Summary)
-	}
-}
-
-func TestBuildNoDuplicates(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zshrc", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "UNIQUE", Line: 1, Value: "val"},
-		}},
-	}
+func TestBuild_Multiple(t *testing.T) {
+	files := parseFiles(t,
+		"/home/u/.zprofile", "export EDITOR=nvim\n",
+		"/home/u/.zlogin", "export EDITOR=nvim\n",
+		"/home/u/.zshrc", strings.Join([]string{
+			`export ZSH="$HOME/.oh-my-zsh"`,
+			"source $ZSH/oh-my-zsh.sh",
+			`export ZSH="$HOME/.oh-my-zsh"`,
+			"export A=1 && echo hi",
+			"export A=1",
+			"export JAVA_HOME=/old",
+			"echo $JAVA_HOME",
+			"export JAVA_HOME=/new",
+			"mkcd() {",
+			"  :",
+			"}",
+			"mkcd() {",
+			"  :",
+			"}",
+			"MULTI=(",
+			"a",
+			")",
+			"MULTI=(b)",
+		}, "\n"),
+	)
 	r := Build(files)
-	if len(r.Safe) != 0 || len(r.Review) != 0 {
-		t.Errorf("expected no safe/review entries for unique vars, got safe=%d review=%d", len(r.Safe), len(r.Review))
+	checkRows(t, r.Multiple, map[string]string{
+		"/home/u/.zlogin:1": "delete | export EDITOR=nvim | same as /home/u/.zprofile:1, which stays",
+		"/home/u/.zshrc:3":  `delete | export ZSH="$HOME/.oh-my-zsh" | same as /home/u/.zshrc:1, which stays`,
+		"/home/u/.zshrc:5":  "delete | export A=1 | same as /home/u/.zshrc:4, which stays",
+		"/home/u/.zshrc:6":  "delete | export JAVA_HOME=/old | /home/u/.zshrc:8 stays: export JAVA_HOME=/new",
+		"/home/u/.zshrc:9":  "delete function | mkcd() { | /home/u/.zshrc:12 stays",
+		"/home/u/.zshrc:15": "delete | MULTI=( | /home/u/.zshrc:18 stays: MULTI=(b)",
+	})
+	if len(r.NoEffect) != 0 {
+		t.Errorf("no-effect = %+v", r.NoEffect)
 	}
 }
 
-func TestBuildFunctionDef(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zprofile", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindFunction, Name: "mkcd", Line: 5},
-		}},
-		{Path: "/home/u/.zshrc", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindFunction, Name: "mkcd", Line: 10},
-		}},
+func TestBuildWithLive(t *testing.T) {
+	no, yes := false, true
+	files := parseFiles(t,
+		"/home/u/.zprofile", "eval x\n",
+		"/home/u/.zshrc", strings.Join([]string{
+			"export JAVA_HOME=$(/usr/libexec/java_home)",
+			"export GOPATH=/a",
+			"echo $GOPATH",
+			"export GOPATH=/b",
+			"source /home/u/.zprofile",
+			"export STALE=$(date)",
+			"export STALE=1",
+			"export GONE=x",
+			"echo $GONE",
+			"export GONE=y",
+		}, "\n"),
+	)
+	live := &Live{
+		Env: map[string]string{"JAVA_HOME": "/jdk/it's", "GOPATH": "/b", "STALE": "1"},
+		Trace: []model.TraceEntry{
+			{File: "/home/u/.zshrc", Line: 1, Name: "JAVA_HOME"},
+			{File: "/home/u/.zshrc", Line: 4, Name: "GOPATH"},
+			{File: "/home/u/.zshrc", Line: 7, Name: "STALE"},
+		},
+		Paths: []pathentry.VarBreakdown{{Name: "INFOPATH", Entries: []pathentry.Entry{
+			{Dir: "/brew", File: "/home/u/.zprofile", Line: 6, Exists: &yes},
+			{Dir: "/usr/bin", Exists: &yes},
+			{Dir: "/gone", File: "/home/u/.zshrc", Line: 9, Exists: &no},
+			{Dir: "/usr/bin", File: "/home/u/.zshrc", Line: 10, Exists: &yes},
+			{Dir: "/omz", Exists: &no},
+			{Dir: "/sys", File: "/etc/paths.d/x", Line: 1, Exists: &no},
+			{Dir: "/brew", File: "/home/u/.zprofile", Line: 6, Exists: &yes},
+			{Dir: "/twice", File: "/home/u/.zshrc", Line: 11, Exists: &yes},
+			{Dir: "/twice", File: "/home/u/.zshrc", Line: 11, Exists: &yes},
+		}}},
 	}
-	r := Build(files)
-	if len(r.Safe) != 0 {
-		t.Fatalf("function bodies are not parsed, so duplicates must not be called safe; got %d", len(r.Safe))
+	r := BuildWithLive(files, live)
+	if !r.Live {
+		t.Fatal("expected Live")
 	}
-	if len(r.Review) != 1 {
-		t.Fatalf("expected 1 review entry for function, got %d", len(r.Review))
+	checkRows(t, r.Slow, map[string]string{
+		"/home/u/.zshrc:1": `replace | export JAVA_HOME=$(/usr/libexec/java_home) | with export JAVA_HOME='/jdk/it'\''s'`,
+	})
+	wantPaths := []Finding{
+		{Action: "remove", Where: "/home/u/.zshrc:10", Line: "export GONE=y", Note: "/usr/bin is already earlier in the list"},
+		{Action: "delete", Where: "/home/u/.zshrc:5", Line: "source /home/u/.zprofile", Note: "loads /home/u/.zprofile a second time"},
+		{Action: "check", Where: "/home/u/.zshrc:11", Note: "this line runs twice"},
+		{Action: "remove", Where: "/home/u/.zshrc:9", Line: "echo $GONE", Note: "/gone does not exist"},
 	}
-	if r.Review[0].Definition != "function mkcd" {
-		t.Errorf("expected 'function mkcd', got %q", r.Review[0].Definition)
+	if len(r.Paths) != len(wantPaths) {
+		t.Fatalf("paths = %+v", r.Paths)
+	}
+	for i := range wantPaths {
+		if r.Paths[i] != wantPaths[i] {
+			t.Errorf("paths[%d] = %+v\nwant %+v", i, r.Paths[i], wantPaths[i])
+		}
+	}
+	checkRows(t, r.Multiple, map[string]string{
+		"/home/u/.zshrc:2": "delete | export GOPATH=/a | /home/u/.zshrc:4 stays: export GOPATH=/b",
+		"/home/u/.zshrc:8": "delete | export GONE=x | /home/u/.zshrc:10 stays: export GONE=y",
+		"/home/u/.zshrc:6": "delete | export STALE=$(date) | /home/u/.zshrc:7 stays: export STALE=1",
+	})
+}
+
+func TestBuild_KeepsTheActiveDefinition(t *testing.T) {
+	files := parseFiles(t, "/home/u/.zprofile", "export EDITOR=nano\n", "/home/u/.zshrc", "export EDITOR=vim\necho $EDITOR\nexport EDITOR=ed\n")
+	live := &Live{Trace: []model.TraceEntry{{File: "/home/u/.zprofile", Line: 1, Name: "EDITOR"}}}
+	checkRows(t, BuildWithLive(files, live).Multiple, map[string]string{
+		"/home/u/.zshrc:1": "delete | export EDITOR=vim | /home/u/.zprofile:1 stays: export EDITOR=nano",
+		"/home/u/.zshrc:3": "delete | export EDITOR=ed | /home/u/.zprofile:1 stays: export EDITOR=nano",
+	})
+}
+
+func TestSourcedTwice(t *testing.T) {
+	files := parseFiles(t,
+		"/home/u/.zshrc", "source ~/.zprofile\n. $HOME/.zshenv\nsource ${HOME}/.zshrc\nsource ~/other.zsh\nsource ~/.zlogout\n",
+		"/home/u/.zprofile", "",
+		"/home/u/.zshenv", "",
+		"/home/u/.zlogout", "",
+	)
+	files = append(files, inventory.File{
+		Path: "/home/u/.bash_profile", Role: inventory.RoleCanonicalBash,
+		Items: []inventory.Item{{Kind: inventory.KindSource, Name: "~/.bashrc", Line: 1}},
+	})
+	got := sourcedTwice(files, "/home/u")
+	want := map[string]sourceLine{
+		"/home/u/.zprofile": {"/home/u/.zshrc", 1},
+		"/home/u/.zshenv":   {"/home/u/.zshrc", 2},
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %+v, want %+v", k, got[k], v)
+		}
+	}
+	if expandHome("~/x", "") != "~/x" {
+		t.Error("no home, no expansion")
 	}
 }
 
-func TestWriteText(t *testing.T) {
-	r := Build(testFiles())
+func TestWriteText_FourBoxes(t *testing.T) {
+	r := Report{
+		Live:     true,
+		NoEffect: []Finding{{Action: "delete", Where: "~/.zshrc:1", Line: "export A=1", Note: "replaced by ~/.zshrc:2"}},
+	}
 	var buf bytes.Buffer
 	if err := WriteText(&buf, r); err != nil {
-		t.Fatalf("WriteText: %v", err)
+		t.Fatal(err)
 	}
 	out := buf.String()
-
-	for _, want := range []string{"SAFE TO DELETE", "REVIEW", "DANGLING", "ORPHANED FILES"} {
+	for _, want := range []string{
+		"\nLINES WITH NO EFFECT\n", "│ Action", "│ Note", "│ export A=1", "replaced by ~/.zshrc:2",
+	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("text output missing section %q", want)
+			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+	for _, skipped := range []string{"\nPATH\n", "SLOW AT STARTUP", "DEFINED MORE", "Nothing found"} {
+		if strings.Contains(out, skipped) {
+			t.Errorf("empty boxes are not printed, found %q:\n%s", skipped, out)
+		}
+	}
+}
+
+func TestWriteText_StaticAndUnreadable(t *testing.T) {
+	r := Build([]inventory.File{{Path: "/home/u/.zshrc.backup", Role: inventory.RoleOrphan, Err: errors.New("token too long")}})
+	var buf bytes.Buffer
+	if err := WriteText(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"PATH and slow startup not checked (--static)", "Nothing to clean up.", "WARNING: /home/u/.zshrc.backup could not be read (token too long)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, " — ") {
+		t.Errorf("no boxes when nothing is found:\n%s", out)
 	}
 }
 
 func TestWriteHTML(t *testing.T) {
-	r := Build(testFiles())
+	r := Report{
+		Live:       true,
+		Multiple:   []Finding{{Action: "delete", Where: "~/.zshrc:1", Line: "export A=<1>", Note: "~/.zshrc:3 stays"}},
+		Unreadable: []UnreadableFile{{Path: "~/.x", Reason: "denied"}},
+	}
 	var buf bytes.Buffer
 	if err := WriteHTML(&buf, r); err != nil {
-		t.Fatalf("WriteHTML error: %v", err)
+		t.Fatal(err)
 	}
 	out := buf.String()
-
-	if !strings.Contains(out, "<!DOCTYPE html>") {
-		t.Error("missing DOCTYPE")
-	}
-	for _, want := range []string{"safe to delete", "review", "dangling", "orphaned files"} {
+	for _, want := range []string{
+		"<!DOCTYPE html>", "envocabulary report", "Defined more than once",
+		"<th>Action</th><th>Where</th><th>Line</th><th>Note</th>", `<td class="note">~/.zshrc:3 stays</td>`, "export A=&lt;1&gt;", "~/.x could not be read",
+	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("HTML output missing section %q", want)
+			t.Errorf("html misses %q", want)
 		}
 	}
-}
-
-func TestBuildFilesScanned(t *testing.T) {
-	r := Build(testFiles())
-	if r.FilesScanned != 3 {
-		t.Errorf("expected 3 files scanned, got %d", r.FilesScanned)
+	buf.Reset()
+	if err := WriteHTML(&buf, Report{}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestBuildDanglingSource(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zshrc", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindSource, Name: "/nonexistent/file.zsh", Line: 5, Value: "/nonexistent/file.zsh"},
-		}},
-	}
-	r := Build(files)
-	if len(r.Dangling) != 1 {
-		t.Fatalf("expected 1 dangling entry, got %d", len(r.Dangling))
-	}
-	if !strings.Contains(r.Dangling[0].Definition, "source") {
-		t.Errorf("expected 'source' in definition, got %q", r.Dangling[0].Definition)
-	}
-}
-
-func TestBuildDanglingSourceDefinition(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zshrc", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindSource, Name: "/nonexistent/file.zsh", Line: 5, Value: "/nonexistent/file.zsh"},
-		}},
-	}
-	r := Build(files)
-	if len(r.Dangling) != 1 {
-		t.Fatalf("expected 1 dangling, got %d", len(r.Dangling))
-	}
-	if !strings.Contains(r.Dangling[0].Definition, "/nonexistent/file.zsh") {
-		t.Errorf("source definition should contain path; got %q", r.Dangling[0].Definition)
-	}
-}
-
-func TestBuildDanglingExportNoValue(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zprofile", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "EMPTY", Line: 1, TopLevel: true},
-		}},
-		{Path: "/home/u/.zlogin", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "EMPTY", Line: 2, TopLevel: true},
-		}},
-	}
-	r := Build(files)
-	if len(r.Safe) != 1 {
-		t.Fatalf("expected 1 safe entry, got %d", len(r.Safe))
-	}
-	if !strings.Contains(r.Safe[0].Definition, "EMPTY") {
-		t.Errorf("expected 'EMPTY' in definition, got %q", r.Safe[0].Definition)
-	}
-	if strings.Contains(r.Safe[0].Definition, "=") {
-		t.Errorf("expected no '=' for empty value, got %q", r.Safe[0].Definition)
-	}
-}
-
-func TestWriteTextEmptySections(t *testing.T) {
-	r := Report{}
-	var buf bytes.Buffer
-	if err := WriteText(&buf, r); err != nil {
-		t.Fatalf("WriteText: %v", err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "(none)") {
-		t.Error("expected (none) for empty sections")
-	}
-}
-
-func TestWriteHTMLEmptySections(t *testing.T) {
-	r := Report{}
-	var buf bytes.Buffer
-	if err := WriteHTML(&buf, r); err != nil {
-		t.Fatalf("WriteHTML error: %v", err)
-	}
-	if !strings.Contains(buf.String(), "none") {
-		t.Error("expected 'none' for empty sections in HTML")
-	}
-}
-
-func TestFormatDanglingDef(t *testing.T) {
-	cases := []struct {
-		name string
-		in   dangling.Finding
-		want string
-	}{
-		{"source uses value", dangling.Finding{Kind: inventory.KindSource, Name: "src", Value: "/missing/file"}, "/missing/file"},
-		{"export with value", dangling.Finding{Kind: inventory.KindExport, Name: "FOO", Value: "/gone"}, "FOO=/gone"},
-		{"export empty value", dangling.Finding{Kind: inventory.KindExport, Name: "FOO"}, "FOO"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := formatDanglingDef(tc.in); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
+	if !strings.Contains(buf.String(), "Nothing to clean up.") || !strings.Contains(buf.String(), "not checked (--static)") || strings.Contains(buf.String(), "<section") {
+		t.Errorf("empty static html:\n%s", buf.String())
 	}
 }
 
 func TestTildePath(t *testing.T) {
-	cases := []struct {
-		in, home, want string
-	}{
+	cases := []struct{ in, home, want string }{
+		{"/home/u/.zshrc", "/home/u", "~/.zshrc"},
 		{"/home/u", "/home/u", "~"},
-		{"/home/u/foo", "/home/u", "~/foo"},
-		{"/other/path", "/home/u", "/other/path"},
+		{"/home/user2/.zshrc", "/home/u", "/home/user2/.zshrc"},
 		{"/some/path", "", "/some/path"},
 	}
 	for _, tc := range cases {
@@ -247,106 +291,54 @@ func TestTildePath(t *testing.T) {
 	}
 }
 
-func TestBuild_ReportsUnreadableFiles(t *testing.T) {
-	files := []inventory.File{
-		{Path: "/home/u/.zshrc", Role: inventory.RoleCanonicalZsh, Items: []inventory.Item{
-			{Kind: inventory.KindExport, Name: "EDITOR", Line: 1, Value: "vim"},
-		}},
-		{Path: "/home/u/.zshrc.backup", Role: inventory.RoleOrphan, Err: errors.New("bufio.Scanner: token too long")},
-	}
-	r := Build(files)
-	if len(r.Unreadable) != 1 {
-		t.Fatalf("got %d unreadable, want 1", len(r.Unreadable))
-	}
-	if !strings.Contains(r.Unreadable[0].Path, ".zshrc.backup") {
-		t.Errorf("path = %q", r.Unreadable[0].Path)
-	}
-	if !strings.Contains(r.Unreadable[0].Reason, "token too long") {
-		t.Errorf("reason = %q", r.Unreadable[0].Reason)
-	}
-
+func TestWriteTableWrapsToWidth(t *testing.T) {
 	var buf bytes.Buffer
-	if err := WriteText(&buf, r); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), "UNREADABLE FILES (1)") {
-		t.Errorf("text report hides the unreadable file:\n%s", buf.String())
-	}
-
-	buf.Reset()
-	if err := WriteHTML(&buf, r); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), "unreadable files") || !strings.Contains(buf.String(), "token too long") {
-		t.Errorf("html report hides the unreadable file")
-	}
-}
-
-func parseFiles(t *testing.T, srcs ...string) []inventory.File {
-	t.Helper()
-	files := make([]inventory.File, 0, len(srcs)/2)
-	for i := 0; i < len(srcs); i += 2 {
-		items, err := inventory.ParseReader(strings.NewReader(srcs[i+1]))
-		if err != nil {
-			t.Fatal(err)
+	writeTable(&buf, 40, []string{"A", "B"}, [][]string{
+		{"short", "a fairly long cell that has to wrap across several lines"},
+		{"x", "unbreakableunbreakableunbreakableunbreakable\nsecond line"},
+	})
+	for i, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+		if n := len([]rune(line)); n > 40 {
+			t.Errorf("line %d is %d wide: %q", i, n, line)
 		}
-		files = append(files, inventory.File{Path: srcs[i], Role: inventory.RoleCanonicalZsh, Items: items})
 	}
-	return files
-}
-
-func definitions(entries []Entry) []string {
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		out = append(out, e.Definition+" @ "+e.Location)
-	}
-	return out
-}
-
-func TestBuild_ArraysParsedFromRealLines(t *testing.T) {
-	r := Build(parseFiles(t,
-		"/home/u/.zprofile", "plugins=(git docker)\nMULTI=(\na\n)\nSAME=(a b)\n",
-		"/home/u/.zlogin", "plugins=(git kubectl)\nMULTI=(\nb\n)\nSAME=( a  b )\n",
-	))
-	if safe := definitions(r.Safe); len(safe) != 1 || !strings.Contains(safe[0], "SAME") {
-		t.Errorf("only SAME is identical; safe=%v", safe)
-	}
-	if review := definitions(r.Review); len(review) != 2 {
-		t.Errorf("plugins differ and MULTI is unparseable on one line; review=%v", review)
+	for _, want := range []string{"┌", "┼", "└", "second line", "short"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("table misses %q:\n%s", want, buf.String())
+		}
 	}
 }
 
-func TestBuild_SafeOnlyWhenDeletionCannotChangeBehaviour(t *testing.T) {
-	r := Build(parseFiles(t,
-		"/home/u/.zshenv", "export EDITOR=vim\n",
-		"/home/u/.zshrc", strings.Join([]string{
-			"export EDITOR=vim",
-			"mkcd() {",
-			`  dir="$1"`,
-			"}",
-			"gclone() {",
-			`  dir="$1"`,
-			"}",
-			"if [[ $OSTYPE == darwin* ]]; then",
-			"export BROWSER=open",
-			"else",
-			"export BROWSER=open",
-			"fi",
-			"export PAGER=less",
-			"export PAGER=less",
-		}, "\n"),
-	))
-	safe := definitions(r.Safe)
-	if len(safe) != 1 || safe[0] != "export PAGER=less @ /home/u/.zshrc:13" {
-		t.Errorf("only the repeated top-level PAGER in one file is safe; safe=%v", safe)
+func TestTerminalWidth(t *testing.T) {
+	t.Setenv("COLUMNS", "77")
+	if got := terminalWidth(&bytes.Buffer{}); got != 77 {
+		t.Errorf("COLUMNS ignored: %d", got)
 	}
-	want := []string{
-		"assign dir=$1 @ /home/u/.zshrc:3",
-		"export BROWSER=open @ /home/u/.zshrc:9",
-		"export EDITOR=vim @ /home/u/.zshenv:1",
+	t.Setenv("COLUMNS", "")
+	if got := terminalWidth(&bytes.Buffer{}); got != defaultWidth {
+		t.Errorf("default width = %d", got)
 	}
-	review := definitions(r.Review)
-	if strings.Join(review, "\n") != strings.Join(want, "\n") {
-		t.Errorf("review got %v\nwant %v", review, want)
+	f, err := os.CreateTemp(t.TempDir(), "w")
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer f.Close()
+	if got := terminalWidth(f); got != defaultWidth {
+		t.Errorf("a regular file is not a terminal; got %d", got)
+	}
+}
+
+func TestBuild_MissingFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := parseFiles(t,
+		dir+"/.zshrc", "source "+dir+"/gone.zsh\nexport JAVA_HOME="+dir+"/old-jdk\nexport OK="+dir+"\n",
+	)
+	files = append(files, inventory.File{
+		Path: dir + "/.zshrc.bak", Role: inventory.RoleOrphan,
+		Items: []inventory.Item{{Kind: inventory.KindSource, Name: dir + "/also-gone", Line: 1}},
+	})
+	checkRows(t, Build(files).Missing, map[string]string{
+		dir + "/.zshrc:1": "delete | source " + dir + "/gone.zsh | " + dir + "/gone.zsh does not exist",
+		dir + "/.zshrc:2": "fix or delete | export JAVA_HOME=" + dir + "/old-jdk | " + dir + "/old-jdk does not exist",
+	})
 }

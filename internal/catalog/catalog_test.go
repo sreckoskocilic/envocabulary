@@ -54,12 +54,9 @@ func TestWrite_LineNumbers(t *testing.T) {
 
 func TestWrite_DedupAnnotation(t *testing.T) {
 	dir := t.TempDir()
-	zprof := filepath.Join(dir, ".zprofile")
-	zlogin := filepath.Join(dir, ".zlogin")
-	if err := os.WriteFile(zprof, []byte("export FOO=first\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(zlogin, []byte("export FOO=second\n"), 0o600); err != nil {
+	rc := filepath.Join(dir, ".zshrc")
+	src := "export FOO=first\nexport FOO=second\nexport BAR=1\necho $BAR\nexport BAR=2\n"
+	if err := os.WriteFile(rc, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", dir)
@@ -69,8 +66,11 @@ func TestWrite_DedupAnnotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !strings.Contains(out, "# [overridden by") {
+	if !strings.Contains(out, "# [overridden by "+rc+":2] export FOO=first") {
 		t.Errorf("expected override annotation; got:\n%s", out)
+	}
+	if strings.Contains(out, "] export BAR=1") {
+		t.Errorf("BAR=1 is read before the later copy and must stay; got:\n%s", out)
 	}
 }
 

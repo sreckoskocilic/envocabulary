@@ -55,7 +55,7 @@ Static files:
 - `dedup` — duplicate report for exports, assigns, aliases, functions, within and across files
 - `dangling` — lists config entries whose target no longer exists; exits 1 when it finds any
 - `lost` — lists definitions that exist only in orphan/backup files
-- `report` — combined audit: safe-to-delete, review (dups whose value differs, plus all duplicate functions), dangling, orphaned files; `--html` writes a timestamped `.html` file into the current directory
+- `report` — what to clean up, up to five sections (only those with findings), with what to do for each finding: lines with no effect, PATH (duplicate and missing entries), slow at startup (`$(...)` definitions and their current result), defined more than once (the active one stays), missing files (`source` or path exports whose target is gone); traces a login shell for PATH and slow at startup, `--static` reads only the files; `--html` writes a timestamped `.html` file into the current directory; `--demo` runs it on a built-in example config so you can see every kind of finding without touching your own files
 - `clean [--full] FILE` — lists comment lines that would be stripped; with `--full`, prints the cleaned content
 
 Other:

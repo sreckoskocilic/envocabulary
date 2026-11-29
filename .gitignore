@@ -4,3 +4,7 @@
 .DS_Store
 coverage.out
 coverage.html
+/cmd/envocabulary/showroom/.zsh_history
+/cmd/envocabulary/showroom/.zsh_sessions/
+/cmd/envocabulary/showroom/.zcompdump*
+/[0-9][0-9]_[0-9][0-9]_*.html

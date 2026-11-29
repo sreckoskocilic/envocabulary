@@ -23,6 +23,16 @@ func TestParseReader(t *testing.T) {
 			nil,
 		},
 		{
+			"unquoted command substitution kept whole",
+			`export ARCH=$(uname -m) # cpu`,
+			[]Item{{Kind: KindExport, Name: "ARCH", Line: 1, Value: "$(uname -m)", TopLevel: true}},
+		},
+		{
+			"unclosed command substitution",
+			`export X=$(a (b)`,
+			[]Item{{Kind: KindExport, Name: "X", Line: 1, Value: "$(a (b)"}},
+		},
+		{
 			"export with empty value",
 			`export FOO=`,
 			[]Item{{Kind: KindExport, Name: "FOO", Line: 1, TopLevel: true}},

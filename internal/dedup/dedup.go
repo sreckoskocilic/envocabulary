@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/sreckoskocilic/envocabulary/internal/inventory"
 	"github.com/sreckoskocilic/envocabulary/internal/model"
@@ -107,12 +108,48 @@ func shellScope(path string) string {
 	return path
 }
 
-func LoserSet(groups []Group) map[string]Occurrence {
+type Blocker struct {
+	File string
+	Line int
+	Text string
+}
+
+func Removable(winner, loser Occurrence, lines []string) (Blocker, bool) {
+	if !Overrides(winner, loser) {
+		return Blocker{}, false
+	}
+	if winner.File != loser.File {
+		return Blocker{}, false
+	}
+	if loser.Line < 1 || loser.Line >= winner.Line || winner.Line > len(lines) {
+		return Blocker{}, false
+	}
+	if own := lines[loser.Line-1]; !inventory.IsPlainDefinition(own) {
+		return Blocker{File: loser.File, Line: loser.Line, Text: strings.TrimSpace(own)}, false
+	}
+	for n := loser.Line + 1; n < winner.Line; n++ {
+		line := lines[n-1]
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if !inventory.IsPlainDefinition(line) || inventory.Mentions(line, loser.Name) {
+			return Blocker{File: loser.File, Line: n, Text: t}, false
+		}
+	}
+	return Blocker{}, true
+}
+
+func LoserSet(groups []Group, files []inventory.File) map[string]Occurrence {
+	lines := make(map[string][]string, len(files))
+	for i := range files {
+		lines[files[i].Path] = files[i].Lines
+	}
 	out := map[string]Occurrence{}
 	for i := range groups {
 		g := groups[i]
 		for _, l := range g.Losers {
-			if Overrides(g.Winner, l) {
+			if _, ok := Removable(g.Winner, l, lines[l.File]); ok {
 				out[Key(l.File, l.Line)] = g.Winner
 			}
 		}

@@ -32,7 +32,7 @@ func Write(w io.Writer, opts Options) error {
 
 	var losers map[string]dedup.Occurrence
 	if opts.Dedup {
-		losers = dedup.LoserSet(dedup.Find(keep))
+		losers = dedup.LoserSet(dedup.Find(keep), keep)
 	}
 
 	var failed []string

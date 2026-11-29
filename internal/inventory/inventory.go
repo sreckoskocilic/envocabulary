@@ -41,6 +41,7 @@ type File struct {
 	Path  string
 	Role  Role
 	Items []Item
+	Lines []string
 	Err   error
 }
 
@@ -138,8 +139,8 @@ func parseFile(path string, role Role) File {
 		return File{Path: path, Role: role, Err: err}
 	}
 	defer f.Close()
-	items, err := ParseReader(f)
-	return File{Path: path, Role: role, Items: items, Err: err}
+	items, lines, err := ParseLines(f)
+	return File{Path: path, Role: role, Items: items, Lines: lines, Err: err}
 }
 
 var (
@@ -181,6 +182,10 @@ func extractValue(raw string) string {
 		case c == '\\' && i+1 < len(raw):
 			b.WriteByte(raw[i+1])
 			i++
+		case c == '$' && i+1 < len(raw) && raw[i+1] == '(':
+			end := closingParen(raw, i+1)
+			b.WriteString(raw[i:end])
+			i = end - 1
 		case c == ' ' || c == '\t':
 			return b.String()
 		default:
@@ -188,6 +193,22 @@ func extractValue(raw string) string {
 		}
 	}
 	return b.String()
+}
+
+func closingParen(raw string, open int) int {
+	depth := 0
+	for i := open; i < len(raw); i++ {
+		switch raw[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(raw)
 }
 
 // Returns how many extra bytes past raw[i] were consumed.
@@ -282,7 +303,13 @@ func IsShellOrphan(path string, includeBash bool) bool {
 }
 
 func ParseReader(r io.Reader) ([]Item, error) {
+	items, _, err := ParseLines(r)
+	return items, err
+}
+
+func ParseLines(r io.Reader) ([]Item, []string, error) {
 	var items []Item
+	var lines []string
 	var n nesting
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -290,6 +317,7 @@ func ParseReader(r io.Reader) ([]Item, error) {
 	for sc.Scan() {
 		lineNo++
 		line := sc.Text()
+		lines = append(lines, line)
 		top := n.topLevel(line)
 		if lineNo == 1 && strings.HasPrefix(line, "\ufeff") {
 			continue
@@ -300,12 +328,12 @@ func ParseReader(r io.Reader) ([]Item, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return clearTopLevel(items), fmt.Errorf("line %d: %w", lineNo+1, err)
+		return clearTopLevel(items), lines, fmt.Errorf("line %d: %w", lineNo+1, err)
 	}
 	if !n.balanced() {
-		return clearTopLevel(items), nil
+		return clearTopLevel(items), lines, nil
 	}
-	return items, nil
+	return items, lines, nil
 }
 
 func clearTopLevel(items []Item) []Item {

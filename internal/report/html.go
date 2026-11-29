@@ -10,195 +10,79 @@ var htmlTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>envocabulary audit report</title>
+<title>envocabulary report · {{.Generated.Format "2006-01-02 15:04"}}</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0;
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --safe: #2f8f4e; --review: #b07a12; --warn: #c4532c; --info: #3a6fb0; --error: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161618; --card: #1f1f22; --text: #ececee; --muted: #9a9aa0; --line: #2e2e33;
+      --safe: #5cc47e; --review: #e0b04a; --warn: #f0825a; --info: #6fa3e6; --error: #f06b5f;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: -apple-system, 'Helvetica Neue', sans-serif;
-    background: #1c1c1e; color: #e0e0e0;
-    padding: 3rem 4rem; line-height: 1.7; font-size: 14px;
-    max-width: 960px; margin: 0 auto;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+    padding: 2rem 1.25rem 3rem;
   }
-  header { margin-bottom: 3rem; }
-  header h1 {
-    font-size: 1.1rem; font-weight: 400;
-    letter-spacing: 0.15em; text-transform: uppercase; color: #777;
-    margin-bottom: 0.2rem;
+  main { max-width: 960px; margin: 0 auto; }
+  header { margin-bottom: 1.25rem; }
+  h1 { font-size: 1.5rem; font-weight: 650; }
+  .meta { color: var(--muted); font-size: 0.85rem; }
+  .clean { margin-top: 1rem; color: var(--safe); font-weight: 500; }
+  .warning { margin-top: 0.5rem; color: var(--error); font-size: 0.9rem; }
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 0.7rem 1rem; margin-top: 0.6rem;
   }
-  header .meta { font-size: 0.8rem; color: #555; }
-  section { margin-bottom: 2.5rem; }
-  .section-header {
-    cursor: pointer; user-select: none;
-    display: flex; align-items: baseline; gap: 0.75rem;
-    padding-bottom: 0.4rem; border-bottom: 2px solid #e0e0e0;
-  }
-  .section-header h2 {
-    font-size: 0.85rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.08em;
-  }
-  .section-header .count { font-size: 0.8rem; font-weight: 400; color: #666; }
-  .collapsed .section-body { display: none; }
-  .collapsed .section-header { border-bottom-color: #444; }
-  table { width: 100%; border-collapse: collapse; }
-  th {
-    text-align: left; padding: 0.5rem 0;
-    font-size: 0.7rem; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em;
-    color: #666; border-bottom: 1px solid #333;
-  }
-  td {
-    padding: 0.45rem 0; border-bottom: 1px solid #2a2a2c; font-size: 0.85rem;
-  }
-  td:first-child { padding-right: 1.5rem; }
-  td:nth-child(2) { padding-right: 1.5rem; }
-  tr:last-child td { border-bottom: none; }
-  .def { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; }
-  .loc { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; color: #888; }
-  .superseded { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; color: #6dba5a; }
-  .review-ref { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; color: #c4a860; }
-  .review-active-val { color: #666; font-size: 0.78rem; }
-  .review-active-val::before { content: "\2192  "; }
-  .missing { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; color: #d46; }
-  .orphan-path { font-family: 'SF Mono', 'Menlo', monospace; font-size: 0.8rem; }
-  .orphan-detail { color: #666; font-size: 0.8rem; }
-  .empty { padding: 1rem 0; color: #555; }
-  @media (max-width: 700px) { body { padding: 1.5rem; } }
+  section.found { border-left: 4px solid var(--warn); }
+  h2 { font-size: 0.98rem; font-weight: 650; display: flex; align-items: baseline; gap: 0.55rem; flex-wrap: wrap; }
+  .empty { color: var(--safe); font-size: 0.85rem; font-weight: 500; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; table-layout: fixed; }
+  col.c-action { width: 9rem; } col.c-where { width: 9.5rem; } col.c-line { width: 42%; }
+  td { padding: 0.35rem 0.75rem 0.35rem 0; border-top: 1px solid var(--line); vertical-align: top; font-size: 0.85rem; }
+  th { text-align: left; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 0.2rem 0.75rem 0.2rem 0; }
+  td.action { font-weight: 600; color: var(--warn); }
+  td.where { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
+  td.line { font-family: var(--mono); font-size: 0.8rem; overflow-wrap: anywhere; }
+  td.note { color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-
+<main>
 <header>
-  <h1>envocabulary</h1>
-  <div class="meta">audit report &middot; {{.Generated.Format "2006-01-02 15:04"}} &middot; {{.FilesScanned}} files scanned</div>
-</header>
-
-<section id="safe">
-  <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-    <h2>safe to delete</h2>
-    <span class="count">{{len .Safe}}</span>
-  </div>
-  <div class="section-body">
-{{- if .Safe}}
-    <table>
-      <thead><tr><th>definition</th><th>location</th><th>superseded by</th></tr></thead>
-      <tbody>
-{{- range .Safe}}
-        <tr>
-          <td><span class="def">{{.Definition}}</span></td>
-          <td class="loc">{{.Location}}</td>
-          <td class="superseded">{{.Reference}}</td>
-        </tr>
-{{- end}}
-      </tbody>
-    </table>
-{{- else}}
-    <div class="empty">none</div>
-{{- end}}
-  </div>
-</section>
-
-<section id="review">
-  <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-    <h2>review</h2>
-    <span class="count">{{len .Review}}</span>
-  </div>
-  <div class="section-body">
-{{- if .Review}}
-    <table>
-      <thead><tr><th>definition</th><th>location</th><th>superseded by</th></tr></thead>
-      <tbody>
-{{- range .Review}}
-        <tr>
-          <td><span class="def">{{.Definition}}</span></td>
-          <td class="loc">{{.Location}}</td>
-          <td><span class="review-ref">{{.Reference}}</span>{{if .ActiveValue}} <span class="review-active-val">{{.ActiveValue}}</span>{{end}}</td>
-        </tr>
-{{- end}}
-      </tbody>
-    </table>
-{{- else}}
-    <div class="empty">none</div>
-{{- end}}
-  </div>
-</section>
-
-<section id="dangling">
-  <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-    <h2>dangling</h2>
-    <span class="count">{{len .Dangling}}</span>
-  </div>
-  <div class="section-body">
-{{- if .Dangling}}
-    <table>
-      <thead><tr><th>definition</th><th>location</th><th>missing target</th></tr></thead>
-      <tbody>
-{{- range .Dangling}}
-        <tr>
-          <td><span class="def">{{.Definition}}</span></td>
-          <td class="loc">{{.Location}}</td>
-          <td class="missing">{{.Reference}}</td>
-        </tr>
-{{- end}}
-      </tbody>
-    </table>
-{{- else}}
-    <div class="empty">none</div>
-{{- end}}
-  </div>
-</section>
-
-<section id="orphaned">
-  <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-    <h2>orphaned files</h2>
-    <span class="count">{{len .Orphans}}</span>
-  </div>
-  <div class="section-body">
-{{- if .Orphans}}
-    <table>
-      <thead><tr><th>file</th><th>contents</th></tr></thead>
-      <tbody>
-{{- range .Orphans}}
-        <tr>
-          <td class="orphan-path">{{.Path}}</td>
-          <td class="orphan-detail">{{.Summary}}</td>
-        </tr>
-{{- end}}
-      </tbody>
-    </table>
-{{- else}}
-    <div class="empty">none</div>
-{{- end}}
-  </div>
-</section>
-
-<section id="unreadable">
-  <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-    <h2>unreadable files</h2>
-    <span class="count">{{len .Unreadable}}</span>
-  </div>
-  <div class="section-body">
-{{- if .Unreadable}}
-    <table>
-      <thead><tr><th>file</th><th>reason</th></tr></thead>
-      <tbody>
+  <h1>envocabulary report</h1>
+  <div class="meta">{{.Generated.Format "2 Jan 2006, 15:04"}}{{if not .Live}} · PATH and slow startup not checked (--static){{end}}</div>
 {{- range .Unreadable}}
-        <tr>
-          <td class="orphan-path">{{.Path}}</td>
-          <td class="orphan-detail">{{.Reason}}</td>
-        </tr>
+  <div class="warning">{{.Path}} could not be read ({{.Reason}}); results are incomplete</div>
 {{- end}}
-      </tbody>
-    </table>
-{{- else}}
-    <div class="empty">none</div>
+</header>
+{{- range .Sections}}
+{{- if not .Empty}}
+<section class="found">
+  <h2>{{.Title}}</h2>
+  <table>
+    <colgroup><col class="c-action"><col class="c-where"><col class="c-line"><col class="c-note"></colgroup>
+    <tr><th>Action</th><th>Where</th><th>Line</th><th>Note</th></tr>
+{{- range .Findings}}
+    <tr><td class="action">{{.Action}}</td><td class="where">{{.Where}}</td><td class="line">{{.Line}}</td><td class="note">{{.Note}}</td></tr>
 {{- end}}
-  </div>
+  </table>
 </section>
-
+{{- end}}
+{{- end}}
+{{- if not .Total}}
+<p class="clean">Nothing to clean up.</p>
+{{- end}}
+</main>
 </body>
 </html>
 `))
 
 func WriteHTML(w io.Writer, r Report) error {
-	return htmlTmpl.Execute(w, r)
+	return htmlTmpl.Execute(w, newView(r))
 }

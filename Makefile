@@ -1,4 +1,4 @@
-.PHONY: all build test test-linux cover cover-html lint fmt tidy clean release-snapshot install-tools help
+.PHONY: all build test test-linux cover cover-html lint fmt tidy clean release-snapshot install-tools showroom help
 
 GO              ?= go
 GOLANGCI_LINT   ?= golangci-lint
@@ -50,6 +50,9 @@ tidy:  ## Tidy go.mod
 clean:  ## Remove build artifacts
 	rm -f $(BINARY) $(COVERAGE_FILE) coverage.html
 	rm -rf dist/
+
+showroom: build  ## Run report on the built-in demo config (needs zsh); FLAGS=--html for the page
+	@./$(BINARY) report --demo $(FLAGS)
 
 release-snapshot:  ## Build a local snapshot release with goreleaser (requires goreleaser installed)
 	goreleaser release --snapshot --clean --skip=sign

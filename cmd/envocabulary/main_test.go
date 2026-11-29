@@ -338,8 +338,7 @@ func TestRunCatalog_LineNumbers(t *testing.T) {
 
 func TestRunCatalog_DedupAnnotation(t *testing.T) {
 	setupFakeShellHome(t, map[string]string{
-		".zprofile": "export FOO=first\n",
-		".zlogin":   "export FOO=second\n",
+		".zshrc": "export FOO=first\nexport FOO=second\n",
 	})
 	var stdout, stderr bytes.Buffer
 	code := runCatalog([]string{"--dedup"}, &stdout, &stderr)
@@ -836,8 +835,8 @@ func TestRunReport_TextDefault(t *testing.T) {
 		t.Fatalf("expected 0, got %d", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "SAFE TO DELETE") {
-		t.Errorf("expected SAFE TO DELETE section; got:\n%s", out)
+	if !strings.Contains(out, "DEFINED MORE THAN ONCE") || !strings.Contains(out, "export EDITOR=nvim") {
+		t.Errorf("expected EDITOR under defined more than once; got:\n%s", out)
 	}
 	if !strings.Contains(out, "EDITOR") {
 		t.Errorf("expected EDITOR in output; got:\n%s", out)
@@ -904,7 +903,7 @@ func TestRun_DispatchToReport(t *testing.T) {
 	if code != 0 {
 		t.Errorf("expected 0; got %d", code)
 	}
-	if !strings.Contains(stdout.String(), "SAFE TO DELETE") {
+	if !strings.Contains(stdout.String(), "envocabulary report") {
 		t.Errorf("expected report output; got:\n%s", stdout.String())
 	}
 }
@@ -1594,5 +1593,50 @@ func TestCreateUniqueReport_ExhaustedSuffixes(t *testing.T) {
 	}
 	if _, _, err := createUniqueReport("stamp"); err == nil {
 		t.Error("expected an error once every candidate name is taken")
+	}
+}
+
+func TestRunReport_LiveSections(t *testing.T) {
+	setupFakeShellHome(t, map[string]string{".zshrc": "export A=$(date)\n"})
+	home := os.Getenv("HOME")
+	stubCurrentEnv(t, map[string]string{"A": "today", "PATH": "/usr/bin:/usr/bin"}, nil)
+	stubTrace(t, []model.TraceEntry{{File: filepath.Join(home, ".zshrc"), Line: 1, Name: "A"}}, errors.New("shell exited early"))
+	var stdout, stderr bytes.Buffer
+	if code := runReport(nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("got %d, stderr %s", code, stderr.String())
+	}
+	for _, want := range []string{"SLOW AT STARTUP", "export A='today'"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, stdout.String())
+		}
+	}
+	if !strings.Contains(stderr.String(), "live checks are incomplete") || !strings.Contains(stderr.String(), "PATH check is incomplete") {
+		t.Errorf("trace errors should be warned about; stderr %q", stderr.String())
+	}
+}
+
+func TestRunReport_StaticAndEnvFailure(t *testing.T) {
+	setupFakeShellHome(t, map[string]string{".zshrc": "export A=1\n"})
+	var stdout, stderr bytes.Buffer
+	if code := runReport([]string{"--static"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "not checked (--static)") {
+		t.Errorf("--static should skip live sections; code %d\n%s", code, stdout.String())
+	}
+	stubCurrentEnv(t, nil, errors.New("env broke"))
+	stdout.Reset()
+	stderr.Reset()
+	if code := runReport(nil, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "live checks skipped") {
+		t.Errorf("env failure should warn and continue; code %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestRunReport_BashShellIncludesBashFiles(t *testing.T) {
+	setupFakeShellHome(t, map[string]string{".bashrc": "export PAGER=less\nexport PAGER=most\n"})
+	t.Setenv("SHELL", "/bin/bash")
+	var stdout, stderr bytes.Buffer
+	if code := runReport([]string{"--static"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("got %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "~/.bashrc:1") || strings.Contains(stdout.String(), "Nothing to clean up") {
+		t.Errorf("bash files must be checked when $SHELL is bash:\n%s", stdout.String())
 	}
 }

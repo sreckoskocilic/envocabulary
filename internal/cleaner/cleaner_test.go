@@ -114,6 +114,41 @@ func TestClean(t *testing.T) {
 	}
 }
 
+func TestClean_KeepsHeredocAndStringBodies(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"heredoc body",
+			"mkhook() {\n  cat > hook <<EOF\n#!/bin/sh\n# Runs the linter before every commit so broken code never lands.\n# Remove this hook if it gets in your way.\nmake lint\nEOF\n}\n# export OLD=1\n",
+			"mkhook() {\n  cat > hook <<EOF\n#!/bin/sh\n# Runs the linter before every commit so broken code never lands.\n# Remove this hook if it gets in your way.\nmake lint\nEOF\n}\n",
+		},
+		{
+			"tab-stripped quoted heredoc",
+			"cat <<-'END'\n\t# export NOT_CODE=1\n\tEND\n# export OLD=1\n",
+			"cat <<-'END'\n\t# export NOT_CODE=1\n\tEND\n",
+		},
+		{
+			"multi-line string",
+			"export MSG=\"line one\n# export NOT_A_COMMENT=1\n\"\n# export OLD=1\n",
+			"export MSG=\"line one\n# export NOT_A_COMMENT=1\n\"\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := Clean(strings.NewReader(tc.in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClean_PreservesNoTrailingNewline(t *testing.T) {
 	got, _, err := Clean(strings.NewReader("export FOO=1"))
 	if err != nil {

@@ -164,8 +164,8 @@ Static files (the dotfiles in $HOME and their backup variants):
   clean [--full] FILE
       Comment lines that would be stripped; --full prints the cleaned file.
 
-  report [--html] [--bash]
-      Combined audit: safe-to-delete, review, dangling, orphaned files.
+  report [--html] [--bash] [--static] [--demo]
+      What to clean up: no-effect lines, PATH, slow startup, repeats, missing files.
 
 Other:
   -V, --version, version
@@ -268,9 +268,10 @@ Flags:
   --orphans       also include zsh backup/variant files (.zshrc.backup, ...); with --bash, bash variants too. Never annotated by --dedup
   --bash          also include .bashrc / .bash_profile / .profile
   -n              prefix each line with its source line number
-  --dedup         comment out lines overridden by a later writer in a file
-                  read by the same shells, outside any function or block,
-                  annotated as: # [overridden by file:line] ...
+  --dedup         comment out lines overridden by a later writer in the same
+                  file, outside any function or block, with nothing but plain
+                  definitions between them, annotated as:
+                  # [overridden by file:line] ...
 
 Examples:
   envocabulary catalog | less
@@ -685,22 +686,39 @@ func helpReport(w io.Writer) {
 	fmt.Fprint(w, `envocabulary report — combined audit report
 
 Usage:
-  envocabulary report [--html] [--bash]
+  envocabulary report [--html] [--bash] [--static] [--demo]
 
-Sections: SAFE TO DELETE (same value as the winner, both outside any function
-or block, in files read by the same shells), REVIEW (every other duplicate),
-DANGLING, ORPHANED FILES, UNREADABLE FILES. Backup/variant files are always
-scanned: they feed ORPHANED FILES and DANGLING but never SAFE TO DELETE or
-REVIEW. Definition values are printed as written in the file.
+Sections, only those with findings are printed; each row says what to do:
+  Lines with no effect     a later line in the same file replaces them
+                           before anything runs or reads them
+  PATH                     entries your files add that are never used
+                           (duplicates) or do not exist
+  Slow at startup          definitions that run a command at every shell
+                           start, with the current result to paste instead
+  Defined more than once   everything else set in several places; the one
+                           active now stays
+  Missing files            source lines and path exports whose target does
+                           not exist
+
+PATH, Slow at startup and the active values come from tracing a login shell, like
+scan and path; --static skips that. A file that cannot be read is named at the
+top; the report is then incomplete. Backup files are not loaded by the shell
+and are left out; see lost for those.
 
 Flags:
   --html   write the report to MM_DD_YYYY_HH_MM.html in the current directory,
            mode 0600, and print the file name; a taken name gets a -2, -3, ...
            suffix, nothing is overwritten
-  --bash   include bash config files
+  --bash   include bash config files (automatic when $SHELL is bash)
+  --static skip the live checks; only the files are read
+  --demo   run on a built-in example config that shows every kind of finding;
+           it is unpacked to a temporary directory, removed afterwards, and
+           your own files are not read (needs zsh)
 
 Examples:
   envocabulary report
+  envocabulary report --static
+  envocabulary report --demo
   envocabulary report --html
   envocabulary report --bash --html
 `)
@@ -712,21 +730,37 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { helpReport(stdout) }
 	htmlFlag := fs.Bool("html", false, "write HTML report to MM_DD_YYYY_HH_MM.html")
 	bash := fs.Bool("bash", false, "include bash config files")
+	static := fs.Bool("static", false, "skip the live checks (PATH, SLOW AT STARTUP, current values)")
+	demo := fs.Bool("demo", false, "run the report on a built-in example config")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *demo {
+		var pass []string
+		if *htmlFlag {
+			pass = append(pass, "--html")
+		}
+		if *static {
+			pass = append(pass, "--static")
+		}
+		return runDemo(pass, stdout, stderr)
 	}
 
 	files, err := inventory.Discover()
 	if err != nil {
 		return die(stderr, err)
 	}
-	keep := inventory.FilterFiles(files, *bash, true)
+	keep := inventory.FilterFiles(files, *bash || capture.DetectShell() == "bash", true)
 	slices.SortStableFunc(keep, func(a, b inventory.File) int {
 		return cmp.Compare(inventory.FileRank(a), inventory.FileRank(b))
 	})
 	warnUnreadable(stderr, keep)
 
-	r := report.Build(keep)
+	var live *report.Live
+	if !*static {
+		live = collectLive(stderr, files)
+	}
+	r := report.BuildWithLive(keep, live)
 
 	if *htmlFlag {
 		name, f, err := createUniqueReport(r.Generated.Format("01_02_2006_15_04"))
@@ -747,6 +781,47 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 		return die(stderr, err)
 	}
 	return 0
+}
+
+func collectLive(stderr io.Writer, files []inventory.File) *report.Live {
+	warnShell(stderr, "")
+	env, err := capture.CurrentEnv()
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; live checks skipped\n", err)
+		return nil
+	}
+	shell := capture.DetectShell()
+	tracer, err := capture.TracerForShell(shell)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; live checks skipped\n", err)
+		return nil
+	}
+	trace, err := tracedStartup(tracer)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; live checks are incomplete\n", err)
+	}
+	baseline, err := capture.TracerForShellBaseline(shell)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; live checks skipped\n", err)
+		return nil
+	}
+	pathTrace, err := tracedStartup(baseline)
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; PATH check is incomplete\n", err)
+	}
+	var names []string
+	for name, v := range env {
+		if model.IsDeferredListVar(name) && v != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return &report.Live{
+		Env:       env,
+		Trace:     trace,
+		Paths:     collectBreakdowns(names, env, pathTrace),
+		PathFiles: inventory.FilterFiles(files, shell == "bash", false),
+	}
 }
 
 func die(stderr io.Writer, err error) int {

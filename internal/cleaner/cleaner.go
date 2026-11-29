@@ -6,6 +6,8 @@ import (
 	"io"
 	"regexp"
 	"strings"
+
+	"github.com/sreckoskocilic/envocabulary/internal/inventory"
 )
 
 type Stats struct {
@@ -49,11 +51,12 @@ func Process(r io.Reader) ([]Decision, Stats, error) {
 		return nil, Stats{}, err
 	}
 
+	embedded := inventory.EmbeddedLines(lines)
 	info := make([]lineInfo, len(lines))
 	for i, ln := range lines {
 		t := strings.TrimSpace(ln)
 		info[i].raw = ln
-		if strings.HasPrefix(t, "#!") && i == 0 {
+		if embedded[i] || (strings.HasPrefix(t, "#!") && i == 0) {
 			continue
 		}
 		if strings.HasPrefix(t, "#") {
