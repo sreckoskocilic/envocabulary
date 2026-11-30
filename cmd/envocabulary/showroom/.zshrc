@@ -19,6 +19,8 @@ old_aliases() {
   source ~/.old-aliases.zsh
 }
 export JAVA_HOME=/opt/old-jdk
+export LDFLAGS="-L/opt/old-lib/lib"
+alias proj='cd ~/code/project'
 
 alias ll='ls -la'
 

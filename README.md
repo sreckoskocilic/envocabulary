@@ -4,15 +4,45 @@
 [![codecov](https://codecov.io/gh/sreckoskocilic/envocabulary/branch/main/graph/badge.svg)](https://codecov.io/gh/sreckoskocilic/envocabulary)
 [![Release](https://img.shields.io/github/v/release/sreckoskocilic/envocabulary)](https://github.com/sreckoskocilic/envocabulary/releases/latest)
 
-For every variable in your current shell, find the file and line that set it, or which subsystem (direnv, launchd, terminal, SSH, system) injected it. Plus a few static-file commands for the moment your shell config has sprawled across N files and backups and you've lost the plot.
+Find out where every variable in your shell came from, and what in your shell config can be cleaned up. Read-only: it never edits your files.
 
-I built this because I kept losing the same hour every few months tracing why some `JAVA_HOME` or `PATH` was pointing somewhere I didn't expect. `which` knows commands, `direnv status` knows direnv, `launchctl getenv` knows launchd. None of them tell you that `~/.zshrc:42` is the actual writer.
+Works with zsh and bash on macOS, Linux and FreeBSD.
 
-Works with zsh and bash on macOS, Linux, and FreeBSD. Sample output below uses `~/` for brevity; the tool prints absolute paths everywhere except `report`.
+## Install
 
-## The "ah" moment
+```sh
+curl -fsSL https://raw.githubusercontent.com/sreckoskocilic/envocabulary/main/install.sh | sh
+```
 
-`grep -r JAVA_HOME ~` shows every file that mentions the variable. It doesn't tell you which assignment won in the shell you're sitting in:
+The installer verifies the checksum (and the cosign signature if `cosign` is installed). `sh -s -- --version vX.Y.Z` pins a version, `--bin-dir DIR` picks the destination. Binaries and Linux packages are on the [releases page](https://github.com/sreckoskocilic/envocabulary/releases/latest); `go install github.com/sreckoskocilic/envocabulary/cmd/envocabulary@latest` also works.
+
+## What to clean up: `report`
+
+```sh
+envocabulary report
+```
+
+**PATH**
+
+| Action | Where | Line/Item | Note |
+|---|---|---|---|
+| delete | `~/.zshrc:3` | `source ~/.zprofile` | loads ~/.zprofile a second time |
+
+**MISSING FILES**
+
+| Action | Where | Line/Item | Note |
+|---|---|---|---|
+| fix or delete | `~/.zprofile:2` | `export LDFLAGS="-L/usr/local/opt/icu4c/lib"` | /usr/local/opt/icu4c/lib does not exist |
+
+In the terminal these are boxed tables sized to the window.
+
+Sections, shown only when they have findings: lines with no effect, PATH, slow at startup, defined more than once, missing files, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
+
+- `--html` writes the report as a page in the current directory
+- `--demo` runs it on a built-in example config
+- `--static` reads only the files and skips tracing a login shell
+
+## Where a variable came from
 
     $ envocabulary explain --chain JAVA_HOME
     JAVA_HOME
@@ -22,93 +52,35 @@ Works with zsh and bash on macOS, Linux, and FreeBSD. Sample output below uses `
       writers
         ~/.zshenv:8
         ~/helpers.sh:3  (winner)
-      value    [hidden, use --values]
-
-Variables set through `eval "$(brew shellenv)"`, `eval "$(pyenv init -)"` and friends point at the `eval` line. The generated code has no line of its own; the `eval` is what you can open in an editor.
-
-## Install
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/sreckoskocilic/envocabulary/main/install.sh | sh
-```
-
-The script detects OS and arch, downloads the release archive, verifies its sha256 checksum, and verifies the cosign signature when `cosign` is installed. It installs into `/usr/local/bin` if that is writable, otherwise `~/.local/bin`, and warns if that directory is not on your `$PATH`. On macOS it also clears the Gatekeeper quarantine flag.
-
-Options: `sh -s -- --version v1.0.4` to pin a version, `--bin-dir DIR` to choose the destination.
-
-Or `go install github.com/sreckoskocilic/envocabulary/cmd/envocabulary@latest`. Note that a `go install` build reports `dev` for `--version`; only release binaries carry the version, commit, and build date.
-
-Pre-built binaries and Linux packages (`.deb` / `.rpm` / `.apk` / `.pkg.tar.zst`) are on the [releases page](https://github.com/sreckoskocilic/envocabulary/releases/latest).
-
-## Commands
-
-Live env (reads your running shell):
-
-- `scan` *(default)* — prints all variables in the current env grouped by origin
-- `explain NAME` — full attribution for one variable
-- `path [VARNAME...]` — per-entry attribution for colon-separated path variables; `--check` finds dead entries
-
-Static files:
-
-- `inventory` — lists the shell config files in `$HOME` (canonical ones plus backup variants like `.zshrc.bak`) and counts definitions by type
-- `catalog` — prints those files concatenated in the order the shell reads them
-- `dedup` — duplicate report for exports, assigns, aliases, functions, within and across files
-- `dangling` — lists config entries whose target no longer exists; exits 1 when it finds any
-- `lost` — lists definitions that exist only in orphan/backup files
-- `report` — what to clean up, up to five sections (only those with findings), with what to do for each finding: lines with no effect, PATH (duplicate and missing entries), slow at startup (`$(...)` definitions and their current result), defined more than once (the active one stays), missing files (`source` or path exports whose target is gone); traces a login shell for PATH and slow at startup, `--static` reads only the files; `--html` writes a timestamped `.html` file into the current directory; `--demo` runs it on a built-in example config so you can see every kind of finding without touching your own files
-- `clean [--full] FILE` — lists comment lines that would be stripped; with `--full`, prints the cleaned content
-
-Other:
-
-- `-V`, `--version` — print version, commit, and build date
-
-`envocabulary <cmd> -h` for flags.
-
-Exit codes: 0 on success, 1 on a runtime error or when `dangling` / `path --check` find something, 2 on a usage error.
-
-## Finding broken references
-
-`dangling` lists config entries that no longer point at anything, the `JAVA_HOME=/opt/jdk-i-uninstalled` and `source ~/dotfiles/work-old.zsh` kind of leftovers:
-
-    $ envocabulary dangling
-    ## ~/.zshrc
-      ~/.zshrc:14  source   → ~/dotfiles/work-old.zsh  (source target missing)
-      ~/.zshrc:42  export JAVA_HOME  → /opt/jdk-11  (path does not exist)
-
-## Tracing PATH entries
-
-`path` shows where each entry in `PATH` (or `MANPATH`, `FPATH`, etc.) was introduced:
 
     $ envocabulary path PATH
     ## PATH
       /opt/homebrew/bin       ~/.zprofile:6
-      /opt/homebrew/sbin      ~/.zprofile:6
       /usr/local/bin          /etc/zprofile:11
       /usr/bin                inherited
-      /bin                    inherited
-      ~/.cargo/bin            ~/.zshrc:22
 
-Entries not matched to any shell startup assignment show as `inherited`. That always includes `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin`: they are the seed the tracer starts from, not something a file added.
+`scan` (the default) lists every variable grouped by origin: shell file, direnv, launchd, terminal, SSH or system. Variables set by `eval "$(brew shellenv)"` and similar point at the `eval` line.
 
-`--check` filters to entries whose directory no longer exists and re-resolves the source against your dotfiles and `/etc/paths.d`, so it points at the line to edit:
+## Commands
 
-    $ envocabulary path --check PATH
-    ## PATH
-      /opt/homebrew/Cellar/go/1.25.1/libexec/bin  ~/.zshrc:17  (does not exist)
-      /opt/pkg/env/active/bin                      /etc/paths.d/10-pmk-global:1  (does not exist)
-      /Applications/VMware                         /etc/paths.d/com.vmware.fusion.public:1  (does not exist)
+| Command | What it does |
+|---|---|
+| `report` | what to clean up, with what to do for each finding |
+| `scan` | all variables in the current env, grouped by origin |
+| `explain NAME` | every line that set one variable, and which one won |
+| `path [VAR...]` | where each `PATH`-like entry came from; `--check` lists dead ones |
+| `dedup` | duplicate definitions within and across files |
+| `dangling` | sources and paths that no longer exist (exits 1 if any) |
+| `lost` | definitions that exist only in backup files (`.zshrc.bak`, ...) |
+| `inventory` | config files found and what they define |
+| `catalog` | all config files in the order the shell reads them |
+| `clean [--full] FILE` | commented-out code and boilerplate a file could lose; prints, never writes |
 
-Exits 1 when dead entries are found, which makes it usable in scripts.
+`envocabulary <command> -h` for flags. Exit codes: 0 ok, 1 error or findings from `dangling` / `path --check`, 2 usage error.
 
 ## Limits
 
+- The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.profile`) and their backup variants, not `$ZDOTDIR`, `~/.config/zsh` or the files you `source`; the report lists those under "not checked".
 - One assignment per line: `export EDITOR=vim VISUAL=vim` records `EDITOR` only.
-- The static commands only look at the canonical dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.profile`) and their `.bak`/`.old`-style variants. They do not follow `$ZDOTDIR`, `~/.config/zsh`, `/etc`, or files you `source`.
-- `dangling` skips PATH-like values and anything with an expansion in it (`export GOPATH=$HOME/go`); it can't resolve those statically.
-- `path` attribution is based on xtrace diffs. The first assignment that includes an entry claims it, even if it was carried forward via `$PATH` expansion rather than explicitly added.
-- Under bash, code run through `eval` reports the `eval` line plus an offset; bash has no marker for eval bodies the way zsh does.
-- Unsupported shells: fish, nu, csh/tcsh, PowerShell.
-
-## Read-only by design
-
-envocabulary will never `unset`, `rm`, or edit your shell config. An emergency tool shouldn't be the thing that makes the emergency worse. If you want to clean things up, copy the `file:line` pointers and do the edits yourself. `clean` outputs to stdout; you do the redirect.
+- Paths built from variables other than `$HOME` cannot be checked statically.
+- Not supported: fish, nu, csh/tcsh, PowerShell.

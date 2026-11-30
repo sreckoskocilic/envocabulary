@@ -156,7 +156,7 @@ Static files (the dotfiles in $HOME and their backup variants):
       Duplicate definitions within and across files.
 
   dangling [--orphans] [--bash]
-      Sources and path exports whose target no longer exists.
+      Sources, path exports and alias paths whose target no longer exists.
 
   lost [--bash]
       Definitions that exist only in orphan/backup files.
@@ -165,15 +165,19 @@ Static files (the dotfiles in $HOME and their backup variants):
       Comment lines that would be stripped; --full prints the cleaned file.
 
   report [--html] [--bash] [--static] [--demo]
-      What to clean up: no-effect lines, PATH, slow startup, repeats, missing files.
+      What to clean up, and what could not be checked (also traces a login shell).
 
 Other:
   -V, --version, version
       Version, commit, and build date.
   -h, --help, help
 
-Exit status: 0 ok; 1 runtime error, or dangling / path --check found something;
-2 usage error. Warnings go to stderr, output to stdout.
+Exit status:
+  0   ok
+  1   runtime error, or dangling / path --check found something
+  2   usage error
+
+Warnings go to stderr, output to stdout.
 
 Run with no arguments for scan. envocabulary <command> -h for per-command help.
 `)
@@ -283,15 +287,17 @@ Examples:
 }
 
 func helpDangling(w io.Writer) {
-	fmt.Fprint(w, `envocabulary dangling — sources and path exports whose target no longer exists
+	fmt.Fprint(w, `envocabulary dangling — sources, path exports and alias paths whose target no longer exists
 
 Usage:
   envocabulary dangling [--orphans] [--bash]
 
-Checks source/. targets and export/assign values that look like a literal
-absolute or ~/ path. Values with $VAR, $(...) or colons (PATH-like) cannot be
-resolved statically and are skipped. Exits 1 when anything is found, so it
-works as a check in scripts.
+Checks source/. targets, export/assign values and the paths in aliases that
+are absolute or start with ~/, $HOME/ or ${HOME}/. Colon lists are checked
+entry by entry, and -L/-I/-F compiler flags by their path. Other $VAR, $(...)
+and relative paths cannot be resolved statically and are skipped; PATH-like
+variables are left to envocabulary path. Exits 1 when anything is found, so
+it works as a check in scripts.
 
 Flags:
   --orphans  also check zsh backup/variant files; with --bash, bash variants too
@@ -683,7 +689,7 @@ func truncate(s string, n int) string {
 }
 
 func helpReport(w io.Writer) {
-	fmt.Fprint(w, `envocabulary report — combined audit report
+	fmt.Fprint(w, `envocabulary report — what to clean up in your shell config
 
 Usage:
   envocabulary report [--html] [--bash] [--static] [--demo]
@@ -697,8 +703,12 @@ Sections, only those with findings are printed; each row says what to do:
                            start, with the current result to paste instead
   Defined more than once   everything else set in several places; the one
                            active now stays
-  Missing files            source lines and path exports whose target does
-                           not exist
+  Missing files            source lines, path exports and paths in aliases
+                           whose target does not exist
+  Not checked              lines none of the checks above could cover (a
+                           sourced file, eval, a path built from a variable,
+                           a form the parser does not read), with why; look
+                           at them yourself
 
 PATH, Slow at startup and the active values come from tracing a login shell, like
 scan and path; --static skips that. A file that cannot be read is named at the
@@ -928,10 +938,11 @@ Usage:
   envocabulary path [--json] [--chain] [--check] [--shell SHELL] [VARNAME...]
 
 Shows where each entry in PATH, MANPATH, FPATH, etc. was introduced by
-replaying the login shell with the list variables reset. Entries the seed
-provides (/usr/bin /bin /usr/sbin /sbin) or that were already in the env before
-login show as inherited. zsh array forms (path=(...), path+=(...)) are not
-recognized yet.
+replaying the login shell with the list variables reset. zsh array writes
+(path=(...), fpath=(...)) count; appends and subscripts (fpath+=(...),
+fpath[1,0]=...) are not traced. Entries the seed provides (/usr/bin /bin
+/usr/sbin /sbin for PATH, zsh's built-in fpath for FPATH) or that were already
+in the env before login show as inherited.
 
 Arguments:
   VARNAME...      PATH MANPATH FPATH INFOPATH CDPATH DYLD_* (default: all present)

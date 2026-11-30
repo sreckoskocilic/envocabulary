@@ -40,6 +40,8 @@ var htmlTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
     padding: 0.7rem 1rem; margin-top: 0.6rem;
   }
   section.found { border-left: 4px solid var(--warn); }
+  section.info { border-left: 4px solid var(--info); }
+  section.info td.action { color: var(--info); }
   h2 { font-size: 0.98rem; font-weight: 650; display: flex; align-items: baseline; gap: 0.55rem; flex-wrap: wrap; }
   .empty { color: var(--safe); font-size: 0.85rem; font-weight: 500; }
   table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; table-layout: fixed; }
@@ -48,7 +50,7 @@ var htmlTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   th { text-align: left; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 0.2rem 0.75rem 0.2rem 0; }
   td.action { font-weight: 600; color: var(--warn); }
   td.where { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); overflow-wrap: anywhere; }
-  td.line { font-family: var(--mono); font-size: 0.8rem; overflow-wrap: anywhere; }
+  td.line { font-family: var(--mono); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   td.note { color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -63,20 +65,20 @@ var htmlTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 </header>
 {{- range .Sections}}
 {{- if not .Empty}}
-<section class="found">
+<section class="{{if .Info}}info{{else}}found{{end}}">
   <h2>{{.Title}}</h2>
   <table>
     <colgroup><col class="c-action"><col class="c-where"><col class="c-line"><col class="c-note"></colgroup>
-    <tr><th>Action</th><th>Where</th><th>Line</th><th>Note</th></tr>
+    <tr><th>Action</th><th>Where</th><th>Line/Item</th><th>Note</th></tr>
 {{- range .Findings}}
-    <tr><td class="action">{{.Action}}</td><td class="where">{{.Where}}</td><td class="line">{{.Line}}</td><td class="note">{{.Note}}</td></tr>
+    <tr><td class="action">{{.Action}}</td><td class="where">{{.Where}}</td><td class="line" title="{{.Line}}">{{.Line}}</td><td class="note">{{.Note}}</td></tr>
 {{- end}}
   </table>
 </section>
 {{- end}}
 {{- end}}
 {{- if not .Total}}
-<p class="clean">Nothing to clean up.</p>
+<p class="clean">{{.CleanMessage}}</p>
 {{- end}}
 </main>
 </body>

@@ -248,3 +248,12 @@ func EmbeddedLines(lines []string) []bool {
 	}
 	return out
 }
+
+func TopLevelLines(lines []string) []bool {
+	var n nesting
+	out := make([]bool, len(lines))
+	for i, line := range lines {
+		out[i] = n.topLevel(line)
+	}
+	return out
+}

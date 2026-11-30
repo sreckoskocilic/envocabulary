@@ -25,7 +25,7 @@ func lastWriters(trace []model.TraceEntry) map[string]model.TraceEntry {
 }
 
 func yours(e pathentry.Entry) bool {
-	return e.File != "" && !strings.HasPrefix(e.File, "/etc/")
+	return e.File != "" && !thirdParty(e.File)
 }
 
 type pathFix struct {

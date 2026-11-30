@@ -339,10 +339,29 @@ func TestBaselineListValue(t *testing.T) {
 	if got := BaselineListValue("PATH"); got != BaselinePath {
 		t.Errorf("PATH: got %q, want %q", got, BaselinePath)
 	}
-	for _, n := range []string{"MANPATH", "FPATH", "INFOPATH", "EDITOR"} {
+	for _, n := range []string{"MANPATH", "INFOPATH", "EDITOR"} {
 		if got := BaselineListValue(n); got != "" {
 			t.Errorf("%s: got %q, want empty (the login chain rebuilds it)", n, got)
 		}
+	}
+	orig := zshDefaultFpath
+	t.Cleanup(func() { zshDefaultFpath = orig })
+	zshDefaultFpath = func() string { return "/usr/share/zsh/functions" }
+	if got := BaselineListValue("FPATH"); got != "/usr/share/zsh/functions" {
+		t.Errorf("FPATH starts from zsh's built-in fpath; got %q", got)
+	}
+}
+
+func TestZshDefaultFpath(t *testing.T) {
+	if _, err := exec.LookPath("zsh"); err != nil {
+		t.Skip("zsh not installed")
+	}
+	if got := zshDefaultFpath(); !strings.Contains(got, "/") {
+		t.Errorf("zsh default fpath = %q", got)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got := zshDefaultFpath(); got != "" {
+		t.Errorf("without zsh the seed is empty; got %q", got)
 	}
 }
 

@@ -9,21 +9,44 @@ import (
 	"github.com/sreckoskocilic/envocabulary/internal/inventory"
 )
 
-func TestLooksLikeLiteralPath(t *testing.T) {
-	cases := map[string]bool{
-		"":                false,
-		"/usr/local/bin":  true,
-		"~/Projects":      true,
-		"~":               true,
-		"vim":             false,
-		"$HOME/foo":       false, // contains $
-		"/a:/b":           false, // contains :
-		"~/foo:~/bar":     false, // contains :
-		"/path/with/$VAR": false, // contains $
+func TestTargets(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tests := []struct {
+		kind       inventory.Kind
+		value      string
+		want       []string
+		unresolved Unresolved
+	}{
+		{inventory.KindExport, "vim", nil, Resolved},
+		{inventory.KindExport, "/usr/local/bin", []string{"/usr/local/bin"}, Resolved},
+		{inventory.KindExport, "~/Projects", []string{home + "/Projects"}, Resolved},
+		{inventory.KindExport, "$HOME/.oh-my-zsh", []string{home + "/.oh-my-zsh"}, Resolved},
+		{inventory.KindExport, "${HOME}/go", []string{home + "/go"}, Resolved},
+		{inventory.KindExport, "/a/lib:/b/lib", []string{"/a/lib", "/b/lib"}, Resolved},
+		{inventory.KindExport, "-L/usr/local/opt/icu4c/lib -lfoo", []string{"/usr/local/opt/icu4c/lib"}, Resolved},
+		{inventory.KindExport, "https://example.com/x", nil, Resolved},
+		{inventory.KindExport, "/opt/$VER/bin", nil, UsesVariable},
+		{inventory.KindExport, "$(brew --prefix)/opt", nil, UsesVariable},
+		{inventory.KindExport, "foo/bar", nil, RelativePath},
+		{inventory.KindExport, "~bob/x", nil, OtherUserHome},
+		{inventory.KindAlias, "cd ~/code && ls", []string{home + "/code"}, Resolved},
+		{inventory.KindAlias, `bun "/opt/x.cjs"`, []string{"/opt/x.cjs"}, Resolved},
+		{inventory.KindAlias, "python ./run.py", nil, RelativePath},
+		{inventory.KindAlias, "ls -la", nil, Resolved},
+		{inventory.KindSource, `"$HOME/.cargo/env"`, []string{home + "/.cargo/env"}, Resolved},
+		{inventory.KindSource, "relative.zsh", nil, RelativePath},
+		{inventory.KindSource, "$ZSH/oh-my-zsh.sh", nil, UsesVariable},
+		{inventory.KindFunction, "", nil, Resolved},
 	}
-	for in, want := range cases {
-		if got := looksLikeLiteralPath(in); got != want {
-			t.Errorf("looksLikeLiteralPath(%q) = %v, want %v", in, got, want)
+	for _, tc := range tests {
+		got, u := Targets(tc.kind, tc.value)
+		var paths []string
+		for _, g := range got {
+			paths = append(paths, g.Path)
+		}
+		if !reflect.DeepEqual(paths, tc.want) || u != tc.unresolved {
+			t.Errorf("Targets(%s, %q) = %v, %q; want %v, %q", tc.kind, tc.value, paths, u, tc.want, tc.unresolved)
 		}
 	}
 }
@@ -134,18 +157,31 @@ func TestFind_PathLikeExportMissing(t *testing.T) {
 	}
 }
 
-func TestFind_SkipsNonPathValues(t *testing.T) {
+func TestFind_ListsFlagsHomeAndAliases(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	files := []inventory.File{{
 		Path: "/fake/.zshrc",
 		Items: []inventory.Item{
 			{Kind: inventory.KindExport, Name: "EDITOR", Line: 1, Value: "vim"},
-			{Kind: inventory.KindExport, Name: "EXPANDED", Line: 2, Value: "$HOME/foo"},
-			{Kind: inventory.KindExport, Name: "MULTI", Line: 3, Value: "/a:/b"},
-			{Kind: inventory.KindExport, Name: "EMPTY", Line: 4, Value: ""},
+			{Kind: inventory.KindExport, Name: "ZSH", Line: 2, Value: "$HOME/.oh-my-zsh"},
+			{Kind: inventory.KindExport, Name: "PKG", Line: 3, Value: "~/lib:/gone/pkgconfig"},
+			{Kind: inventory.KindExport, Name: "LDFLAGS", Line: 4, Value: "-L/usr/local/opt/icu4c/lib"},
+			{Kind: inventory.KindAlias, Name: "proj", Line: 5, Value: "cd ~/code && ls"},
+			{Kind: inventory.KindExport, Name: "EMPTY", Line: 6, Value: ""},
 		},
 	}}
-	if got := Find(files); len(got) != 0 {
-		t.Errorf("expected no findings for non-path values; got %+v", got)
+	found := Find(files)
+	got := make([]string, 0, len(found))
+	for _, f := range found {
+		got = append(got, f.Name+" "+f.Value)
+	}
+	want := []string{"ZSH $HOME/.oh-my-zsh", "PKG /gone/pkgconfig", "LDFLAGS /usr/local/opt/icu4c/lib", "proj ~/code"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
 	}
 }
 
@@ -165,7 +201,7 @@ func TestFind_SkipsDeferredListVars(t *testing.T) {
 	}
 }
 
-func TestFind_SkipsAliasesAndFunctions(t *testing.T) {
+func TestFind_SkipsFunctionsAndPlainAliases(t *testing.T) {
 	files := []inventory.File{{
 		Path: "/fake/.zshrc",
 		Items: []inventory.Item{
@@ -174,7 +210,7 @@ func TestFind_SkipsAliasesAndFunctions(t *testing.T) {
 		},
 	}}
 	if got := Find(files); len(got) != 0 {
-		t.Errorf("aliases/functions are out of v1 scope; got %+v", got)
+		t.Errorf("nothing path-like to check; got %+v", got)
 	}
 }
 
@@ -218,12 +254,14 @@ func TestExpand_HomeError(t *testing.T) {
 	if got := expand("~/foo"); got != "" {
 		t.Errorf("expand(~/foo) with no HOME should return empty; got %q", got)
 	}
+	if got := expand("$HOME"); got != "" {
+		t.Errorf("expand($HOME) with no HOME should return empty; got %q", got)
+	}
 }
 
 func TestCheck_UnknownKind(t *testing.T) {
-	_, ok := check("/u/.zshrc", inventory.Item{Kind: "unknown", Name: "X", Line: 1})
-	if ok {
-		t.Error("expected unknown kind to return false")
+	if got := check("/u/.zshrc", inventory.Item{Kind: "unknown", Name: "X", Line: 1}); got != nil {
+		t.Errorf("unknown kind: %+v", got)
 	}
 }
 

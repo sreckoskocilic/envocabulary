@@ -45,6 +45,7 @@ type Report struct {
 	Slow       []Finding
 	Multiple   []Finding
 	Missing    []Finding
+	Unchecked  []Finding
 	Unreadable []UnreadableFile
 }
 
@@ -79,6 +80,13 @@ func BuildWithLive(files []inventory.File, live *Live) Report {
 		r.Paths = pathFindings(live, sourcedTwice(files, home), lines, home)
 		r.Slow = slowDefinitions(files, live, lines, home)
 	}
+	covered := map[string]bool{}
+	for _, found := range [][]Finding{r.NoEffect, r.Paths, r.Slow, r.Multiple, r.Missing} {
+		for _, f := range found {
+			covered[f.Where] = true
+		}
+	}
+	r.Unchecked = uncheckedLines(files, covered, home, live != nil)
 	return r
 }
 

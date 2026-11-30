@@ -135,10 +135,25 @@ func tracerFor(name string, baselineLists bool) (Tracer, error) {
 const BaselinePath = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 func BaselineListValue(name string) string {
-	if name == "PATH" {
+	switch name {
+	case "PATH":
 		return BaselinePath
+	case "FPATH":
+		return zshDefaultFpath()
 	}
 	return ""
+}
+
+var zshDefaultFpath = func() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "zsh", "-f", "-c", "print -rn -- ${(j.:.)fpath}")
+	cmd.Env = []string{"PATH=" + BaselinePath}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
 }
 
 func buildEnv(ps4 string, baselineLists bool) []string {

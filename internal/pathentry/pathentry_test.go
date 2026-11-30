@@ -1,6 +1,7 @@
 package pathentry
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"testing"
@@ -393,5 +394,27 @@ func TestAttribute_NestedTraceMarkerWithSpacesInPath(t *testing.T) {
 	}
 	if r.Entries[1].File != "/u/.zshrc" || r.Entries[1].Line != 63 {
 		t.Errorf("/u/go/bin: got %s:%d, want /u/.zshrc:63", r.Entries[1].File, r.Entries[1].Line)
+	}
+}
+
+func TestAttribute_ZshArrayWriters(t *testing.T) {
+	trace := []model.TraceEntry{
+		{File: "/u/.oh-my-zsh/oh-my-zsh.sh", Line: 76, Name: "fpath", Raw: "fpath=( /omz/functions /usr/share/zsh/site-functions )"},
+		{File: "/u/.zshrc", Line: 10, Name: "fpath", Raw: "fpath=( /docker/completions /omz/functions /usr/share/zsh/site-functions )"},
+		{File: "/u/.zshrc", Line: 11, Name: "myfpath", Raw: "myfpath=( /nope )"},
+	}
+	got := Attribute("FPATH", "/docker/completions:/omz/functions:/usr/share/zsh/site-functions", "", trace)
+	want := map[string]string{
+		"/docker/completions":           "/u/.zshrc:10",
+		"/omz/functions":                "/u/.oh-my-zsh/oh-my-zsh.sh:76",
+		"/usr/share/zsh/site-functions": "/u/.oh-my-zsh/oh-my-zsh.sh:76",
+	}
+	for _, e := range got.Entries {
+		if w := fmt.Sprintf("%s:%d", e.File, e.Line); w != want[e.Dir] {
+			t.Errorf("%s = %s, want %s", e.Dir, w, want[e.Dir])
+		}
+	}
+	if arrayValue("xfpath=( /a )", "fpath") != "" || arrayValue("fpath=( /a /b", "fpath") != "/a:/b" {
+		t.Error("arrayValue boundary cases")
 	}
 }

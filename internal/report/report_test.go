@@ -137,6 +137,7 @@ func TestBuildWithLive(t *testing.T) {
 			{Dir: "/usr/bin", File: "/home/u/.zshrc", Line: 10, Exists: &yes},
 			{Dir: "/omz", Exists: &no},
 			{Dir: "/sys", File: "/etc/paths.d/x", Line: 1, Exists: &no},
+			{Dir: "/omzf", File: "/home/u/.oh-my-zsh/oh-my-zsh.sh", Line: 76, Exists: &no},
 			{Dir: "/brew", File: "/home/u/.zprofile", Line: 6, Exists: &yes},
 			{Dir: "/twice", File: "/home/u/.zshrc", Line: 11, Exists: &yes},
 			{Dir: "/twice", File: "/home/u/.zshrc", Line: 11, Exists: &yes},
@@ -219,7 +220,7 @@ func TestWriteText_FourBoxes(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"\nLINES WITH NO EFFECT\n", "│ Action", "│ Note", "│ export A=1", "replaced by ~/.zshrc:2",
+		"\nLINES WITH NO EFFECT\n", "│ Action", "│ Line/Item", "│ Note", "│ export A=1", "replaced by ~/.zshrc:2",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
@@ -262,7 +263,7 @@ func TestWriteHTML(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"<!DOCTYPE html>", "envocabulary report", "Defined more than once",
-		"<th>Action</th><th>Where</th><th>Line</th><th>Note</th>", `<td class="note">~/.zshrc:3 stays</td>`, "export A=&lt;1&gt;", "~/.x could not be read",
+		"<th>Action</th><th>Where</th><th>Line/Item</th><th>Note</th>", `<td class="note">~/.zshrc:3 stays</td>`, "export A=&lt;1&gt;", "~/.x could not be read",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("html misses %q", want)
@@ -341,4 +342,184 @@ func TestBuild_MissingFiles(t *testing.T) {
 		dir + "/.zshrc:1": "delete | source " + dir + "/gone.zsh | " + dir + "/gone.zsh does not exist",
 		dir + "/.zshrc:2": "fix or delete | export JAVA_HOME=" + dir + "/old-jdk | " + dir + "/old-jdk does not exist",
 	})
+}
+
+func TestBuild_NotChecked(t *testing.T) {
+	dir := t.TempDir()
+	extra := dir + "/extra.zsh"
+	if err := os.WriteFile(extra, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := parseFiles(t, dir+"/.zshrc", strings.Join([]string{
+		"# comment",
+		`export LDFLAGS="-L/usr/local/opt/icu4c/lib"`,
+		`export ZSH="$HOME/.oh-my-zsh"`,
+		"export PKG_CONFIG_PATH=/a/lib:/b/lib",
+		"export REL=foo/bar",
+		"export URL=https://example.com/x",
+		"export OK=/usr/bin",
+		"export EDITOR=vim",
+		"export A=1 B=2",
+		"export PATH=$PATH:/x",
+		"fpath=(/a $fpath)",
+		"alias proj='cd ~/code'",
+		"alias ll='ls -la'",
+		"source $ZSH/init.sh",
+		"source relative.zsh",
+		"source " + extra,
+		"source " + dir + "/gone.zsh",
+		`eval "$(brew shellenv)"`,
+		"[ -f ~/x ] && . ~/x",
+		"typeset -gx FOO=1",
+		"typeset -U path",
+		"arr+=(x)",
+		"export FOO",
+		"f() {",
+		"  typeset x=1",
+		"}",
+		"cat <<EOF",
+		"export INSIDE=$(nope)/x",
+		"EOF",
+		"echo hi",
+	}, "\n"))
+	r := Build(files)
+	got := map[string]string{}
+	for _, f := range r.Unchecked {
+		got[strings.TrimPrefix(f.Where, dir+"/.zshrc:")] = f.Note
+	}
+	want := map[string]string{
+		"5":  noteUnresolved,
+		"9":  "multiple assignments",
+		"11": noteArrayForm,
+		"14": noteThirdParty,
+		"15": noteUnresolved,
+		"16": "sourced file",
+		"18": "eval",
+		"20": notUnderstood,
+		"22": notUnderstood,
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d rows: %v", len(got), got)
+	}
+	for line, note := range want {
+		if got[line] != note {
+			t.Errorf("line %s: got %q, want %q", line, got[line], note)
+		}
+	}
+	for _, f := range r.Unchecked {
+		want := "check"
+		if f.Note == noteThirdParty || f.Note == noteArrayForm {
+			want = "skipped"
+		}
+		if f.Action != want {
+			t.Errorf("%s: action %q, want %q", f.Where, f.Action, want)
+		}
+	}
+	missing := map[string]bool{}
+	for _, f := range r.Missing {
+		missing[strings.TrimPrefix(f.Where, dir+"/.zshrc:")+" "+f.Note] = true
+	}
+	for _, w := range []string{
+		"2 /usr/local/opt/icu4c/lib does not exist",
+		"4 /a/lib does not exist",
+		"4 /b/lib does not exist",
+		"17 " + dir + "/gone.zsh does not exist",
+	} {
+		if !missing[w] {
+			t.Errorf("missing files should have %q; got %v", w, missing)
+		}
+	}
+}
+
+func TestCleanMessage(t *testing.T) {
+	if cleanMessage(Report{}) != "Nothing to clean up." {
+		t.Error(cleanMessage(Report{}))
+	}
+	r := Report{Unchecked: []Finding{{Action: "check", Where: "~/.zshrc:1", Line: "eval x", Note: "n"}}}
+	var buf bytes.Buffer
+	if err := WriteText(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "NOT CHECKED") || !strings.Contains(buf.String(), "Nothing to clean up in the lines that were checked.") {
+		t.Errorf("text:\n%s", buf.String())
+	}
+	buf.Reset()
+	if err := WriteHTML(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `<section class="info">`) || !strings.Contains(buf.String(), "lines that were checked") {
+		t.Errorf("html misses the not-checked section")
+	}
+}
+
+func TestSourceGap(t *testing.T) {
+	vars := map[string]string{"ZSH": "/home/u/.oh-my-zsh", "HOME": "/nope"}
+	cases := map[string]string{
+		"$ZSH/oh-my-zsh.sh":      noteThirdParty,
+		"${ZSH}/lib/x.zsh":       noteThirdParty,
+		"/opt/homebrew/etc/x.sh": noteThirdParty,
+		"$UNKNOWN/x.sh":          noteUnresolved,
+		"/definitely/gone.zsh":   "",
+	}
+	for target, want := range cases {
+		if got := sourceGap(target, nil, vars); got != want {
+			t.Errorf("sourceGap(%q) = %q, want %q", target, got, want)
+		}
+	}
+}
+
+func TestShorten(t *testing.T) {
+	long := strings.Repeat("a", 70)
+	if got := shorten(long, 60); len([]rune(got)) != 60 || !strings.HasSuffix(got, "…") {
+		t.Errorf("shorten = %q", got)
+	}
+	if got := shorten("short", 60); got != "short" {
+		t.Errorf("shorten = %q", got)
+	}
+	r := Report{Unchecked: []Finding{{Action: "check", Where: "~/.zshrc:1", Line: long, Note: "eval"}}}
+	var buf bytes.Buffer
+	if err := WriteText(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), long) || !strings.Contains(buf.String(), "…") {
+		t.Errorf("long line not shortened:\n%s", buf.String())
+	}
+}
+
+func TestThirdPartyItem(t *testing.T) {
+	files := parseFiles(t, "/home/u/.zshrc", "ZSH=/home/u/.oh-my-zsh\nsource $ZSH/oh-my-zsh.sh\n[ -f /opt/homebrew/etc/x.sh ] && . /opt/homebrew/etc/x.sh\n")
+	got := map[string]string{}
+	for _, f := range uncheckedLines(files, nil, "/home/u", false) {
+		got[f.Where] = f.Action + " | " + f.Line + " | " + f.Note
+	}
+	want := map[string]string{
+		"~/.zshrc:2": "skipped | ~/.oh-my-zsh/oh-my-zsh.sh | third-party",
+		"~/.zshrc:3": "skipped | /opt/homebrew/etc/x.sh | third-party",
+	}
+	for where, w := range want {
+		if got[where] != w {
+			t.Errorf("%s = %q, want %q", where, got[where], w)
+		}
+	}
+	if thirdPartyItem("relative.zsh", nil, "") != "relative.zsh" {
+		t.Error("an unresolvable target is shown as written")
+	}
+}
+
+func TestNotChecked_ArrayCoveredByTrace(t *testing.T) {
+	files := parseFiles(t, "/home/u/.zshrc", "fpath=(/a $fpath)\ninfopath=(/b)\n")
+	notes := func(live bool) []string {
+		found := uncheckedLines(files, nil, "", live)
+		out := make([]string, 0, len(found))
+		for _, f := range found {
+			out = append(out, f.Line)
+		}
+		return out
+	}
+	if got := notes(false); len(got) != 2 {
+		t.Errorf("static: both arrays are not checked; got %v", got)
+	}
+	if got := notes(true); len(got) != 1 || got[0] != "infopath=(/b)" {
+		t.Errorf("live: fpath is traced, infopath is not a zsh tied array; got %v", got)
+	}
 }

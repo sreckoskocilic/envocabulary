@@ -55,14 +55,20 @@ func Attribute(varName, currentValue, initialValue string, trace []model.TraceEn
 	}
 
 	for i := range trace {
-		if trace[i].Name != varName {
+		w := &trace[i]
+		var val string
+		switch w.Name {
+		case varName:
+			val = extractValue(w.Raw, varName)
+		case zshArrays[varName]:
+			val = arrayValue(w.Raw, zshArrays[varName])
+		default:
 			continue
 		}
-		val := extractValue(trace[i].Raw, varName)
 		if val == "" || nestedTraceMarkerRe.MatchString(val) {
 			continue
 		}
-		slots = carry(slots, splitPath(val), &trace[i])
+		slots = carry(slots, splitPath(val), w)
 	}
 
 	entries := make([]Entry, 0, len(dirs))
@@ -194,6 +200,28 @@ func extractValue(raw, name string) string {
 			}
 		}
 		return val
+	}
+}
+
+var zshArrays = map[string]string{"PATH": "path", "FPATH": "fpath", "MANPATH": "manpath", "CDPATH": "cdpath"}
+
+func arrayValue(raw, name string) string {
+	target := name + "=("
+	for i := 0; ; {
+		idx := strings.Index(raw[i:], target)
+		if idx < 0 {
+			return ""
+		}
+		abs := i + idx
+		if abs > 0 && isWordChar(raw[abs-1]) {
+			i = abs + len(target)
+			continue
+		}
+		rest := raw[abs+len(target):]
+		if end := strings.IndexByte(rest, ')'); end >= 0 {
+			rest = rest[:end]
+		}
+		return strings.Join(strings.Fields(rest), ":")
 	}
 }
 
