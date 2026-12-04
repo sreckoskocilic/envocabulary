@@ -58,7 +58,7 @@ var htmlTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <main>
 <header>
   <h1>envocabulary report</h1>
-  <div class="meta">{{.Generated.Format "2 Jan 2006, 15:04"}}{{if not .Live}} · PATH and slow startup not checked (--static){{end}}</div>
+  <div class="meta">{{.Generated.Format "2 Jan 2006, 15:04"}}{{if not .Live}} · PATH not checked (--static){{end}}</div>
 {{- range .Unreadable}}
   <div class="warning">{{.Path}} could not be read ({{.Reason}}); results are incomplete</div>
 {{- end}}

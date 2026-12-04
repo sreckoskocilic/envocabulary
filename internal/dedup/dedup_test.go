@@ -308,3 +308,31 @@ func TestAccumulates(t *testing.T) {
 		t.Error("FOO extends itself, BAR does not")
 	}
 }
+
+func TestRedundantCopy(t *testing.T) {
+	at := func(file string, line int) Occurrence {
+		return Occurrence{File: file, Name: "X", Line: line, Value: "1", TopLevel: true}
+	}
+	tests := []struct {
+		name  string
+		lines []string
+		first Occurrence
+		later Occurrence
+		want  bool
+	}{
+		{"nothing between", []string{"export X=1", "", "export X=1"}, at("/z/.zshrc", 1), at("/z/.zshrc", 3), true},
+		{"a read between sees the same value", []string{"export X=1", "Y=$X", "export X=1"}, at("/z/.zshrc", 1), at("/z/.zshrc", 3), true},
+		{"unset between", []string{"export X=1", "unset X", "export X=1"}, at("/z/.zshrc", 1), at("/z/.zshrc", 3), false},
+		{"source between can change it", []string{"export X=1", "source ~/.h", "export X=1"}, at("/z/.zshrc", 1), at("/z/.zshrc", 3), false},
+		{"second assignment on a line between", []string{"export X=1", "export A=1 X=2", "export X=1"}, at("/z/.zshrc", 1), at("/z/.zshrc", 3), false},
+		{"different files", []string{"export X=1"}, at("/z/.zprofile", 1), at("/z/.zlogin", 1), false},
+		{"different values", []string{"export X=1", "export X=2"}, at("/z/.zshrc", 1), Occurrence{File: "/z/.zshrc", Name: "X", Line: 2, Value: "2", TopLevel: true}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RedundantCopy(tc.first, tc.later, tc.lines); got != tc.want {
+				t.Errorf("RedundantCopy = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

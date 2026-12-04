@@ -8,9 +8,6 @@ export PAGER=most
 
 export EDITOR=vim
 
-export ARCH=$(uname -m)
-export OS_NAME="$(uname -s)"
-
 export PATH="$PATH:/usr/bin"
 export PATH="$PATH:$HOME/old-tools/bin"
 

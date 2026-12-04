@@ -47,7 +47,7 @@ func collectEvals(files []inventory.File) []evalSite {
 	return out
 }
 
-func (r *Report) addRepeatedEvals(sites []evalSite, sets map[evalSite]map[string]bool, lines map[string][]string, home string) {
+func (r *Report) addRepeatedEvals(sites []evalSite, lines map[string][]string, home string) {
 	previous := map[string]evalSite{}
 	for _, s := range sites {
 		key := string(s.role) + "\x00" + s.text
@@ -57,7 +57,7 @@ func (r *Report) addRepeatedEvals(sites []evalSite, sets map[evalSite]map[string
 			continue
 		}
 		action := "check"
-		if prev.top && s.top && prev.file == s.file && quietBetween(lines[s.file], prev.line, s.line, sets[prev]) {
+		if prev.top && s.top && prev.file == s.file && quietBetween(lines[s.file], prev.line, s.line) {
 			action = "delete"
 		}
 		r.Multiple = append(r.Multiple, Finding{
@@ -69,23 +69,13 @@ func (r *Report) addRepeatedEvals(sites []evalSite, sets map[evalSite]map[string
 	}
 }
 
-func quietBetween(lines []string, from, to int, names map[string]bool) bool {
-	if names == nil {
-		names = map[string]bool{}
-	}
+func quietBetween(lines []string, from, to int) bool {
 	for n := from + 1; n < to; n++ {
 		t := strings.TrimSpace(lines[n-1])
 		if t == "" || strings.HasPrefix(t, "#") {
 			continue
 		}
-		if !inventory.IsPlainDefinition(lines[n-1]) || len(names) == 0 {
-			return false
-		}
-		for name := range names {
-			if inventory.Mentions(t, name) {
-				return false
-			}
-		}
+		return false
 	}
 	return true
 }
@@ -153,7 +143,7 @@ func (r *Report) evalOverride(file string, it inventory.Item, evals []evalSite, 
 	}
 	for _, s := range evals {
 		if s.file == winner.File && s.line == winner.Line {
-			return r.deletion(lines, &own, home, "eval at "+shortPath(s.file, s.line, home)+" sets it later and wins"), true
+			return check(lines, &own, home, "eval at "+shortPath(s.file, s.line, home)+" sets it later and wins"), true
 		}
 	}
 	if winner.File == file && winner.Line == it.Line {

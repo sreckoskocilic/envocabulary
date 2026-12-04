@@ -1606,10 +1606,8 @@ func TestRunReport_LiveSections(t *testing.T) {
 	if code := runReport(nil, &stdout, &stderr); code != 0 {
 		t.Fatalf("got %d, stderr %s", code, stderr.String())
 	}
-	for _, want := range []string{"SLOW AT STARTUP", "export A='today'"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("missing %q in:\n%s", want, stdout.String())
-		}
+	if strings.Contains(stdout.String(), "today") {
+		t.Errorf("the report must not print values from the env:\n%s", stdout.String())
 	}
 	if !strings.Contains(stderr.String(), "live checks are incomplete") || !strings.Contains(stderr.String(), "PATH check is incomplete") {
 		t.Errorf("trace errors should be warned about; stderr %q", stderr.String())

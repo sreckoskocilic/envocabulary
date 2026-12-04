@@ -36,7 +36,7 @@ envocabulary report
 
 In the terminal these are boxed tables sized to the window.
 
-Sections, shown only when they have findings: lines with no effect, PATH, slow at startup, defined more than once, missing files and commands, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
+Sections, shown only when they have findings: lines with no effect, PATH, defined more than once, missing files and commands, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
 
 - `--html` writes the report as a page in the current directory
 - `--demo` runs it on a built-in example config

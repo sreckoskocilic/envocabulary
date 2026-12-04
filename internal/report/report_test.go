@@ -94,12 +94,12 @@ func TestBuild_Multiple(t *testing.T) {
 	)
 	r := Build(files)
 	checkRows(t, r.Multiple, map[string]string{
-		"/home/u/.zlogin:1": "delete | export EDITOR=nvim | same as /home/u/.zprofile:1, which stays",
-		"/home/u/.zshrc:3":  `delete | export ZSH="$HOME/.oh-my-zsh" | same as /home/u/.zshrc:1, which stays`,
-		"/home/u/.zshrc:5":  "delete | export A=1 | same as /home/u/.zshrc:4, which stays",
-		"/home/u/.zshrc:6":  "delete | export JAVA_HOME=/old | /home/u/.zshrc:8 stays: export JAVA_HOME=/new",
-		"/home/u/.zshrc:9":  "delete function | mkcd() { | /home/u/.zshrc:12 stays",
-		"/home/u/.zshrc:15": "delete | MULTI=( | /home/u/.zshrc:18 stays: MULTI=(b)",
+		"/home/u/.zprofile:1": "check | export EDITOR=nvim | /home/u/.zlogin:1 is active: export EDITOR=nvim",
+		"/home/u/.zshrc:1":    `check | export ZSH="$HOME/.oh-my-zsh" | /home/u/.zshrc:3 is active: export ZSH="$HOME/.oh-my-zsh"`,
+		"/home/u/.zshrc:5":    "delete | export A=1 | same as /home/u/.zshrc:4, which stays",
+		"/home/u/.zshrc:6":    "check | export JAVA_HOME=/old | /home/u/.zshrc:8 is active: export JAVA_HOME=/new",
+		"/home/u/.zshrc:9":    "check | mkcd() { | /home/u/.zshrc:12 is active",
+		"/home/u/.zshrc:15":   "check | MULTI=( | /home/u/.zshrc:18 is active: MULTI=(b)",
 	})
 	if len(r.NoEffect) != 0 {
 		t.Errorf("no-effect = %+v", r.NoEffect)
@@ -147,9 +147,6 @@ func TestBuildWithLive(t *testing.T) {
 	if !r.Live {
 		t.Fatal("expected Live")
 	}
-	checkRows(t, r.Slow, map[string]string{
-		"/home/u/.zshrc:1": `replace | export JAVA_HOME=$(/usr/libexec/java_home) | with export JAVA_HOME='/jdk/it'\''s'`,
-	})
 	wantPaths := []Finding{
 		{Action: "remove", Where: "/home/u/.zshrc:10", Line: "export GONE=y", Note: "/usr/bin is already earlier in the list"},
 		{Action: "delete", Where: "/home/u/.zshrc:5", Line: "source /home/u/.zprofile", Note: "loads /home/u/.zprofile a second time"},
@@ -165,9 +162,9 @@ func TestBuildWithLive(t *testing.T) {
 		}
 	}
 	checkRows(t, r.Multiple, map[string]string{
-		"/home/u/.zshrc:2": "delete | export GOPATH=/a | /home/u/.zshrc:4 stays: export GOPATH=/b",
-		"/home/u/.zshrc:8": "delete | export GONE=x | /home/u/.zshrc:10 stays: export GONE=y",
-		"/home/u/.zshrc:6": "delete | export STALE=$(date) | /home/u/.zshrc:7 stays: export STALE=1",
+		"/home/u/.zshrc:2": "check | export GOPATH=/a | /home/u/.zshrc:4 is active: export GOPATH=/b",
+		"/home/u/.zshrc:8": "check | export GONE=x | /home/u/.zshrc:10 is active: export GONE=y",
+		"/home/u/.zshrc:6": "check | export STALE=$(date) | /home/u/.zshrc:7 is active: export STALE=1",
 	})
 }
 
@@ -175,8 +172,8 @@ func TestBuild_KeepsTheActiveDefinition(t *testing.T) {
 	files := parseFiles(t, "/home/u/.zprofile", "export EDITOR=nano\n", "/home/u/.zshrc", "export EDITOR=vim\necho $EDITOR\nexport EDITOR=ed\n")
 	live := &Live{Trace: []model.TraceEntry{{File: "/home/u/.zprofile", Line: 1, Name: "EDITOR"}}}
 	checkRows(t, BuildWithLive(files, live).Multiple, map[string]string{
-		"/home/u/.zshrc:1": "delete | export EDITOR=vim | /home/u/.zprofile:1 stays: export EDITOR=nano",
-		"/home/u/.zshrc:3": "delete | export EDITOR=ed | /home/u/.zprofile:1 stays: export EDITOR=nano",
+		"/home/u/.zshrc:1": "check | export EDITOR=vim | /home/u/.zprofile:1 is active: export EDITOR=nano",
+		"/home/u/.zshrc:3": "check | export EDITOR=ed | /home/u/.zprofile:1 is active: export EDITOR=nano",
 	})
 }
 
@@ -240,7 +237,7 @@ func TestWriteText_StaticAndUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	for _, want := range []string{"PATH and slow startup not checked (--static)", "Nothing to clean up.", "WARNING: /home/u/.zshrc.backup could not be read (token too long)"} {
+	for _, want := range []string{"PATH not checked (--static)", "Nothing to clean up.", "WARNING: /home/u/.zshrc.backup could not be read (token too long)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -582,7 +579,7 @@ func TestBuild_EvalOverrides(t *testing.T) {
 		"/home/u/.zshrc:1":    "delete | export HOMEBREW_CELLAR=/c2 | replaced by eval at /home/u/.zshrc:2",
 	})
 	got := rows(r.Multiple)
-	if got["/home/u/.zprofile:3"] != "delete | export HOMEBREW_CELLAR=/mine | eval at /home/u/.zshrc:2 sets it later and wins" {
+	if got["/home/u/.zprofile:3"] != "check | export HOMEBREW_CELLAR=/mine | eval at /home/u/.zshrc:2 sets it later and wins" {
 		t.Errorf("zprofile:3 = %q", got["/home/u/.zprofile:3"])
 	}
 	if got["/home/u/.zprofile:6"] != "check | export HOMEBREW_REPOSITORY=/r | also set by eval at /home/u/.zprofile:2; this line wins" {
@@ -605,14 +602,11 @@ func TestBuild_EvalOverrides(t *testing.T) {
 
 func TestQuietBetween(t *testing.T) {
 	lines := []string{"a", "", "# c", "export X=1", "b"}
-	if !quietBetween(lines, 1, 4, nil) {
+	if !quietBetween(lines, 1, 4) {
 		t.Error("blank and comment lines are quiet")
 	}
-	if quietBetween(lines, 1, 5, nil) {
-		t.Error("without knowing what the eval sets, a definition in between is not quiet")
-	}
-	if !quietBetween(lines, 1, 5, map[string]bool{"Y": true}) || quietBetween(lines, 1, 5, map[string]bool{"X": true}) {
-		t.Error("a definition is quiet unless the eval sets the same name")
+	if quietBetween(lines, 1, 5) {
+		t.Error("a definition in between can change what the second eval prints")
 	}
 }
 

@@ -40,7 +40,7 @@ func staticNote(r Report) string {
 	if r.Live {
 		return ""
 	}
-	return " · PATH and slow startup not checked (--static)"
+	return " · PATH not checked (--static)"
 }
 
 func cleanMessage(r Report) string {

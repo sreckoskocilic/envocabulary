@@ -42,7 +42,6 @@ type Report struct {
 	Live       bool
 	NoEffect   []Finding
 	Paths      []Finding
-	Slow       []Finding
 	Multiple   []Finding
 	Missing    []Finding
 	Unchecked  []Finding
@@ -50,7 +49,7 @@ type Report struct {
 }
 
 func (r Report) Total() int {
-	return len(r.NoEffect) + len(r.Paths) + len(r.Slow) + len(r.Multiple) + len(r.Missing)
+	return len(r.NoEffect) + len(r.Paths) + len(r.Multiple) + len(r.Missing)
 }
 
 func Build(files []inventory.File) Report {
@@ -76,7 +75,7 @@ func BuildWithLive(files []inventory.File, live *Live) Report {
 	r.addDuplicates(files, lines, live, home)
 	sites := collectEvals(files)
 	sets := evalSets(sites, live)
-	r.addRepeatedEvals(sites, sets, lines, home)
+	r.addRepeatedEvals(sites, lines, home)
 	if live != nil {
 		r.addEvalOverrides(files, sites, sets, lines, live, home)
 	}
@@ -84,11 +83,10 @@ func BuildWithLive(files []inventory.File, live *Live) Report {
 	if live != nil {
 		r.Live = true
 		r.Paths = pathFindings(live, sourcedTwice(files, home), lines, home)
-		r.Slow = slowDefinitions(files, live, lines, home)
 		r.Missing = append(r.Missing, missingCommands(files, live, lines, home)...)
 	}
 	covered := map[string]bool{}
-	for _, found := range [][]Finding{r.NoEffect, r.Paths, r.Slow, r.Multiple, r.Missing} {
+	for _, found := range [][]Finding{r.NoEffect, r.Paths, r.Multiple, r.Missing} {
 		for _, f := range found {
 			covered[f.Where] = true
 		}
@@ -163,7 +161,7 @@ func (r *Report) addDuplicates(files []inventory.File, lines map[string][]string
 }
 
 func (r *Report) addMultiple(g *dedup.Group, kept []dedup.Occurrence, lines map[string][]string, last map[string]model.TraceEntry, home string) {
-	if len(kept) == 1 && g.Kind != inventory.KindFunction && kept[0].Value == g.Winner.Value && dedup.Overrides(g.Winner, kept[0]) {
+	if len(kept) == 1 && g.Kind != inventory.KindFunction && dedup.RedundantCopy(kept[0], g.Winner, lines[g.Winner.File]) {
 		r.Multiple = append(r.Multiple, r.deletion(lines, &g.Winner, home, "same as "+shortPath(kept[0].File, kept[0].Line, home)+", which stays"))
 		return
 	}
@@ -175,11 +173,11 @@ func (r *Report) addMultiple(g *dedup.Group, kept []dedup.Occurrence, lines map[
 		if all[k] == keep {
 			continue
 		}
-		note := shortPath(keep.File, keep.Line, home) + " stays"
+		note := shortPath(keep.File, keep.Line, home) + " is active"
 		if keep.Kind != inventory.KindFunction {
 			note += ": " + rawLine(lines, keep.File, keep.Line)
 		}
-		r.Multiple = append(r.Multiple, r.deletion(lines, &all[k], home, note))
+		r.Multiple = append(r.Multiple, check(lines, &all[k], home, note))
 	}
 }
 
@@ -192,6 +190,10 @@ func activeOccurrence(all []dedup.Occurrence, g *dedup.Group, last map[string]mo
 		}
 	}
 	return g.Winner
+}
+
+func check(lines map[string][]string, o *dedup.Occurrence, home, note string) Finding {
+	return Finding{Action: "check", Where: shortPath(o.File, o.Line, home), Line: rawLine(lines, o.File, o.Line), Note: note}
 }
 
 func (r *Report) deletion(lines map[string][]string, o *dedup.Occurrence, home, note string) Finding {

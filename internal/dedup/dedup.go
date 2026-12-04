@@ -143,6 +143,47 @@ func Removable(winner, loser Occurrence, lines []string) (Blocker, bool) {
 	return Blocker{}, true
 }
 
+func RedundantCopy(first, later Occurrence, lines []string) bool {
+	if !Overrides(later, first) || first.File != later.File || first.Value != later.Value {
+		return false
+	}
+	if first.Line < 1 || first.Line >= later.Line || later.Line > len(lines) {
+		return false
+	}
+	if l := lines[later.Line-1]; !inventory.IsPlainDefinition(l) || readsOwnName(l, later.Name) {
+		return false
+	}
+	for n := first.Line + 1; n < later.Line; n++ {
+		line := lines[n-1]
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if !inventory.IsPlainDefinition(line) || assigns(line, later.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+func assigns(line, name string) bool {
+	for i := 0; ; {
+		j := strings.Index(line[i:], name+"=")
+		if j < 0 {
+			return false
+		}
+		start := i + j
+		if start == 0 || !isNameByte(line[start-1]) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isNameByte(c byte) bool {
+	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
 func Accumulates(g Group, lines map[string][]string) bool {
 	all := append([]Occurrence{}, g.Losers...)
 	all = append(all, g.Winner)

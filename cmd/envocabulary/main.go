@@ -699,11 +699,9 @@ Sections, only those with findings are printed; each row says what to do:
                            before anything runs or reads them
   PATH                     entries your files add that are never used
                            (duplicates) or do not exist
-  Slow at startup          definitions that run a command at every shell
-                           start, with the current result to paste instead
   Defined more than once   everything else set in several places, including
-                           names an eval sets and repeated eval lines; the one
-                           active now stays
+                           names an eval sets and repeated eval lines; marked
+                           check with the active line, you choose which to keep
   Missing files and       source lines, path exports and paths in aliases
   commands                 whose target does not exist, and aliases whose
                            command your shell does not know
@@ -712,7 +710,7 @@ Sections, only those with findings are printed; each row says what to do:
                            from a variable, a form the parser does not read),
                            with why; look at them yourself
 
-PATH, Slow at startup and the active values come from tracing a login shell, like
+PATH and the active values come from tracing a login shell, like
 scan and path; --static skips that. A file that cannot be read is named at the
 top; the report is then incomplete. Backup files are not loaded by the shell
 and are left out; see lost for those.
@@ -742,7 +740,7 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { helpReport(stdout) }
 	htmlFlag := fs.Bool("html", false, "write HTML report to MM_DD_YYYY_HH_MM.html")
 	bash := fs.Bool("bash", false, "include bash config files")
-	static := fs.Bool("static", false, "skip the live checks (PATH, SLOW AT STARTUP, current values)")
+	static := fs.Bool("static", false, "skip the live checks (PATH, current values)")
 	demo := fs.Bool("demo", false, "run the report on a built-in example config")
 	if err := fs.Parse(args); err != nil {
 		return 2
