@@ -1644,6 +1644,7 @@ func TestRunReport_BashShellIncludesBashFiles(t *testing.T) {
 
 func TestRunReport_AliasCommandWarning(t *testing.T) {
 	setupFakeShellHome(t, map[string]string{".zshrc": "alias k=kubectl\n"})
+	t.Setenv("SHELL", "/bin/zsh")
 	orig := capture.CommandKinds
 	t.Cleanup(func() { capture.CommandKinds = orig })
 	capture.CommandKinds = func(_ string, names []string) (map[string]string, error) {
