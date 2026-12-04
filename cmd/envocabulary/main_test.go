@@ -1005,6 +1005,7 @@ func TestRunReport_HTMLCloseError(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	tracedStartup = func(capture.Tracer) ([]model.TraceEntry, error) { return nil, nil }
+	capture.CommandKinds = func(string, []string) (map[string]string, error) { return map[string]string{}, nil }
 	os.Exit(m.Run())
 }
 
@@ -1638,5 +1639,21 @@ func TestRunReport_BashShellIncludesBashFiles(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "~/.bashrc:1") || strings.Contains(stdout.String(), "Nothing to clean up") {
 		t.Errorf("bash files must be checked when $SHELL is bash:\n%s", stdout.String())
+	}
+}
+
+func TestRunReport_AliasCommandWarning(t *testing.T) {
+	setupFakeShellHome(t, map[string]string{".zshrc": "alias k=kubectl\n"})
+	orig := capture.CommandKinds
+	t.Cleanup(func() { capture.CommandKinds = orig })
+	capture.CommandKinds = func(_ string, names []string) (map[string]string, error) {
+		if len(names) != 1 || names[0] != "kubectl" {
+			t.Errorf("names = %v", names)
+		}
+		return nil, errors.New("shell broke")
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runReport(nil, &stdout, &stderr); code != 0 || !strings.Contains(stderr.String(), "alias commands not checked") {
+		t.Errorf("code %d, stderr %q", code, stderr.String())
 	}
 }

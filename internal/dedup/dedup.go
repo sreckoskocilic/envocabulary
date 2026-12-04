@@ -137,7 +137,30 @@ func Removable(winner, loser Occurrence, lines []string) (Blocker, bool) {
 			return Blocker{File: loser.File, Line: n, Text: t}, false
 		}
 	}
+	if w := lines[winner.Line-1]; readsOwnName(w, winner.Name) {
+		return Blocker{File: winner.File, Line: winner.Line, Text: strings.TrimSpace(w)}, false
+	}
 	return Blocker{}, true
+}
+
+func Accumulates(g Group, lines map[string][]string) bool {
+	all := append([]Occurrence{}, g.Losers...)
+	all = append(all, g.Winner)
+	for _, o := range all {
+		l := lines[o.File]
+		if o.Line >= 1 && o.Line <= len(l) && readsOwnName(l[o.Line-1], o.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+func readsOwnName(line, name string) bool {
+	i := strings.Index(line, name+"=")
+	if i < 0 {
+		return false
+	}
+	return inventory.Mentions(line[i+len(name)+1:], name)
 }
 
 func LoserSet(groups []Group, files []inventory.File) map[string]Occurrence {
@@ -166,4 +189,8 @@ func groupKind(k inventory.Kind) inventory.Kind {
 		return inventory.KindExport
 	}
 	return k
+}
+
+func SameShells(a, b string) bool {
+	return shellScope(a) == shellScope(b)
 }

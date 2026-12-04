@@ -45,16 +45,32 @@ type Target struct {
 var flagPathRe = regexp.MustCompile(`^-[LIF](\S+)$`)
 
 func Find(files []inventory.File) []Finding {
+	vars := DefinedValues(files)
 	var out []Finding
 	for _, f := range files {
 		for _, it := range f.Items {
-			out = append(out, check(f.Path, it)...)
+			out = append(out, check(f.Path, it, vars)...)
 		}
 	}
 	return out
 }
 
-func check(filePath string, it inventory.Item) []Finding {
+func DefinedValues(files []inventory.File) map[string]string {
+	vars := map[string]string{}
+	for _, f := range files {
+		if f.Role == inventory.RoleOrphan {
+			continue
+		}
+		for _, it := range f.Items {
+			if (it.Kind == inventory.KindExport || it.Kind == inventory.KindAssign) && it.TopLevel && !model.IsDeferredListVar(it.Name) {
+				vars[it.Name] = it.Value
+			}
+		}
+	}
+	return vars
+}
+
+func check(filePath string, it inventory.Item, vars map[string]string) []Finding {
 	reason := ReasonPathMissing
 	value := it.Value
 	switch it.Kind {
@@ -70,7 +86,7 @@ func check(filePath string, it inventory.Item) []Finding {
 	default:
 		return nil
 	}
-	targets, _ := Targets(it.Kind, value)
+	targets, _ := TargetsWith(it.Kind, value, vars)
 	var out []Finding
 	for _, t := range targets {
 		if !exists(t.Path) {
@@ -81,6 +97,10 @@ func check(filePath string, it inventory.Item) []Finding {
 }
 
 func Targets(kind inventory.Kind, value string) ([]Target, Unresolved) {
+	return TargetsWith(kind, value, nil)
+}
+
+func TargetsWith(kind inventory.Kind, value string, vars map[string]string) ([]Target, Unresolved) {
 	var candidates []string
 	switch kind {
 	case inventory.KindSource:
@@ -105,7 +125,7 @@ func Targets(kind inventory.Kind, value string) ([]Target, Unresolved) {
 		if c == "" || !strings.Contains(c, "/") && c != "~" && kind != inventory.KindSource {
 			continue
 		}
-		abs, problem := resolve(c)
+		abs, problem := resolve(substitute(c, vars))
 		if problem != Resolved {
 			unresolved = problem
 			continue
@@ -129,6 +149,28 @@ func valueCandidates(value string) []string {
 		return strings.Split(value, ":")
 	}
 	return []string{value}
+}
+
+var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+
+func substitute(p string, vars map[string]string) string {
+	for range 5 {
+		changed := false
+		p = varRe.ReplaceAllStringFunc(p, func(ref string) string {
+			m := varRe.FindStringSubmatch(ref)
+			name := m[1] + m[2]
+			v, ok := vars[name]
+			if !ok || name == "HOME" {
+				return ref
+			}
+			changed = true
+			return v
+		})
+		if !changed {
+			break
+		}
+	}
+	return p
 }
 
 func resolve(p string) (string, Unresolved) {

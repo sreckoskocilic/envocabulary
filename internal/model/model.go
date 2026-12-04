@@ -33,7 +33,7 @@ type TraceEntry struct {
 
 func IsDeferredListVar(name string) bool {
 	switch name {
-	case "PATH", "MANPATH", "INFOPATH", "FPATH", "CDPATH":
+	case "PATH", "MANPATH", "INFOPATH", "FPATH", "CDPATH", "path", "manpath", "fpath", "cdpath":
 		return true
 	}
 	return strings.HasPrefix(name, "DYLD_")

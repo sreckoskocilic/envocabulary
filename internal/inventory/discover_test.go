@@ -44,6 +44,7 @@ func TestDiscover_FindsCanonicalZsh(t *testing.T) {
 		".zshenv":       "export Y=2\n",
 		".bashrc":       "export Z=3\n",
 		".bash_profile": "export W=4\n",
+		".bash_login":   "export V=5\n",
 	})
 	got, _ := Discover()
 	wantNames := map[string]Role{
@@ -51,6 +52,7 @@ func TestDiscover_FindsCanonicalZsh(t *testing.T) {
 		".zshenv":       RoleCanonicalZsh,
 		".bashrc":       RoleCanonicalBash,
 		".bash_profile": RoleCanonicalBash,
+		".bash_login":   RoleCanonicalBash,
 	}
 	for _, f := range got {
 		base := filepath.Base(f.Path)

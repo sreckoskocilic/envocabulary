@@ -391,7 +391,6 @@ func TestBuild_NotChecked(t *testing.T) {
 		"5":  noteUnresolved,
 		"9":  "multiple assignments",
 		"11": noteArrayForm,
-		"14": noteThirdParty,
 		"15": noteUnresolved,
 		"16": "sourced file",
 		"18": "eval",
@@ -424,6 +423,7 @@ func TestBuild_NotChecked(t *testing.T) {
 		"4 /a/lib does not exist",
 		"4 /b/lib does not exist",
 		"17 " + dir + "/gone.zsh does not exist",
+		"14 $ZSH/init.sh does not exist",
 	} {
 		if !missing[w] {
 			t.Errorf("missing files should have %q; got %v", w, missing)
@@ -522,4 +522,133 @@ func TestNotChecked_ArrayCoveredByTrace(t *testing.T) {
 	if got := notes(true); len(got) != 1 || got[0] != "infopath=(/b)" {
 		t.Errorf("live: fpath is traced, infopath is not a zsh tied array; got %v", got)
 	}
+}
+
+func TestBuild_AccumulatingVarIsNotADuplicate(t *testing.T) {
+	r := Build(parseFiles(t, "/home/u/.zshrc", "export FOO=1\nexport FOO=\"$FOO:2\"\nfpath=(/a $fpath)\nfpath=(/b $fpath)\n"))
+	if len(r.NoEffect) != 0 || len(r.Multiple) != 0 {
+		t.Errorf("extending a variable is not redefining it: no-effect %+v, multiple %+v", r.NoEffect, r.Multiple)
+	}
+}
+
+func TestBuild_RepeatedEvals(t *testing.T) {
+	g := `eval "$(brew shellenv)"`
+	files := parseFiles(t,
+		"/home/u/.zprofile", strings.Join([]string{g, "", "# again", g, "export X=1", g, "if true; then", "  " + g, "fi"}, "\n"),
+		"/home/u/.zshrc", g+"\n[ -x /b ] && "+g+"\n",
+	)
+	checkRows(t, Build(files).Multiple, map[string]string{
+		"/home/u/.zprofile:4": "delete | " + g + " | same eval as /home/u/.zprofile:1",
+		"/home/u/.zprofile:6": "check | " + g + " | same eval as /home/u/.zprofile:4",
+		"/home/u/.zprofile:8": "check | " + g + " | same eval as /home/u/.zprofile:6",
+		"/home/u/.zshrc:1":    "check | " + g + " | same eval as /home/u/.zprofile:8",
+		"/home/u/.zshrc:2":    "check | [ -x /b ] && " + g + " | same eval as /home/u/.zshrc:1",
+	})
+}
+
+func TestBuild_EvalOverrides(t *testing.T) {
+	g := `eval "$(brew shellenv)"`
+	files := parseFiles(t,
+		"/home/u/.zprofile", strings.Join([]string{
+			"export HOMEBREW_PREFIX=/old",
+			g,
+			"export HOMEBREW_CELLAR=/mine",
+			"export UNTOUCHED=1",
+			"echo $HOMEBREW_REPOSITORY",
+			"export HOMEBREW_REPOSITORY=/r",
+			`export HOMEBREW_NO=$HOMEBREW_NO:x`,
+		}, "\n"),
+		"/home/u/.zshrc", "export HOMEBREW_CELLAR=/c2\n"+g+"\n",
+	)
+	files = append(files, inventory.File{
+		Path: "/home/u/.bashrc", Role: inventory.RoleCanonicalBash,
+		Items: []inventory.Item{{Kind: inventory.KindExport, Name: "HOMEBREW_PREFIX", Line: 1, Value: "/x", TopLevel: true}},
+		Lines: []string{"export HOMEBREW_PREFIX=/x"},
+	})
+	trace := []model.TraceEntry{
+		{File: "/home/u/.zprofile", Line: 2, Name: "HOMEBREW_PREFIX"},
+		{File: "/home/u/.zprofile", Line: 2, Name: "HOMEBREW_CELLAR"},
+		{File: "/home/u/.zprofile", Line: 2, Name: "HOMEBREW_REPOSITORY"},
+		{File: "/home/u/.zprofile", Line: 2, Name: "HOMEBREW_NO"},
+		{File: "/home/u/.zprofile", Line: 2, Name: "PATH"},
+		{File: "/home/u/.zprofile", Line: 6, Name: "HOMEBREW_REPOSITORY"},
+		{File: "/home/u/.zshrc", Line: 1, Name: "HOMEBREW_CELLAR"},
+		{File: "/home/u/.zshrc", Line: 2, Name: "HOMEBREW_CELLAR"},
+		{File: "/home/u/.zshrc", Line: 2, Name: "HOMEBREW_PREFIX"},
+	}
+	r := BuildWithLive(files, &Live{Trace: trace})
+	checkRows(t, r.NoEffect, map[string]string{
+		"/home/u/.zprofile:1": "delete | export HOMEBREW_PREFIX=/old | replaced by eval at /home/u/.zprofile:2",
+		"/home/u/.zshrc:1":    "delete | export HOMEBREW_CELLAR=/c2 | replaced by eval at /home/u/.zshrc:2",
+	})
+	got := rows(r.Multiple)
+	if got["/home/u/.zprofile:3"] != "delete | export HOMEBREW_CELLAR=/mine | eval at /home/u/.zshrc:2 sets it later and wins" {
+		t.Errorf("zprofile:3 = %q", got["/home/u/.zprofile:3"])
+	}
+	if got["/home/u/.zprofile:6"] != "check | export HOMEBREW_REPOSITORY=/r | also set by eval at /home/u/.zprofile:2; this line wins" {
+		t.Errorf("zprofile:6 = %q", got["/home/u/.zprofile:6"])
+	}
+	for _, where := range []string{"/home/u/.zprofile:4", "/home/u/.zprofile:7", "/home/u/.bashrc:1"} {
+		if _, ok := got[where]; ok {
+			t.Errorf("%s should not be reported: %q", where, got[where])
+		}
+	}
+	for _, f := range r.Unchecked {
+		if f.Note == "eval" {
+			t.Errorf("a traced eval is checked: %+v", f)
+		}
+	}
+	if !strings.Contains(rows(Build(files).Unchecked)["/home/u/.zprofile:2"], "eval") {
+		t.Error("without a trace the eval stays not checked")
+	}
+}
+
+func TestQuietBetween(t *testing.T) {
+	lines := []string{"a", "", "# c", "export X=1", "b"}
+	if !quietBetween(lines, 1, 4, nil) {
+		t.Error("blank and comment lines are quiet")
+	}
+	if quietBetween(lines, 1, 5, nil) {
+		t.Error("without knowing what the eval sets, a definition in between is not quiet")
+	}
+	if !quietBetween(lines, 1, 5, map[string]bool{"Y": true}) || quietBetween(lines, 1, 5, map[string]bool{"X": true}) {
+		t.Error("a definition is quiet unless the eval sets the same name")
+	}
+}
+
+func TestAliasCommand(t *testing.T) {
+	cases := map[string]string{
+		"kubectl":              "kubectl",
+		"ls -la":               "ls",
+		"sudo git status":      "git",
+		"EDITOR=vim nvim":      "nvim",
+		"env FOO=1 tool":       "tool",
+		"noglob command curl":  "curl",
+		"cd ~/x && ls":         "cd",
+		"/opt/bin/x":           "",
+		"$HOME/bin/x":          "",
+		"$(brew --prefix)/bin": "",
+		"":                     "",
+	}
+	for in, want := range cases {
+		if got := aliasCommand(in); got != want {
+			t.Errorf("aliasCommand(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMissingCommands(t *testing.T) {
+	files := parseFiles(t, "/home/u/.zshrc", "alias k=kubectl\nalias ll='ls -la'\nalias x=unknown-to-shell\n")
+	files = append(files, inventory.File{
+		Path: "/home/u/.bashrc", Role: inventory.RoleCanonicalBash,
+		Items: []inventory.Item{{Kind: inventory.KindAlias, Name: "b", Line: 1, Value: "bashonly"}},
+	})
+	if got := AliasCommands(files, inventory.RoleCanonicalZsh); strings.Join(got, " ") != "kubectl ls unknown-to-shell" {
+		t.Errorf("AliasCommands = %v", got)
+	}
+	live := &Live{Role: inventory.RoleCanonicalZsh, Commands: map[string]string{"kubectl": "none", "ls": "command", "bashonly": "none"}}
+	r := BuildWithLive(files, live)
+	checkRows(t, r.Missing, map[string]string{
+		"/home/u/.zshrc:1": "fix or delete | alias k=kubectl | kubectl: command not found",
+	})
 }

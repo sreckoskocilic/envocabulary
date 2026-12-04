@@ -14,6 +14,8 @@ type Live struct {
 	Trace     []model.TraceEntry
 	Paths     []pathentry.VarBreakdown
 	PathFiles []inventory.File
+	Role      inventory.Role
+	Commands  map[string]string
 }
 
 func lastWriters(trace []model.TraceEntry) map[string]model.TraceEntry {

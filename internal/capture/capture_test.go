@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -321,5 +322,28 @@ func TestParseTrace_KeepsRealAssignments(t *testing.T) {
 	want := []string{"A", "B", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("got %v\nwant %v", names, want)
+	}
+}
+
+func TestParseTrace_BashEvalBodyResolvesToEvalLine(t *testing.T) {
+	raw := strings.Join([]string{
+		"++/h/.bashrc:1> > export FOO=2",
+		"+++/h/.bashrc:2> > cat /tmp/generated.sh",
+		"++/h/.bashrc:2> > eval 'export FOO=1",
+		"export BAR=3'",
+		"+++/h/.bashrc:2> > export FOO=1",
+		"+++/h/.bashrc:3> > export BAR=3",
+		"++/h/.bashrc:3> > export BAR=4",
+		"+++/h/.bashrc:5> > date",
+		"++/h/.bashrc:5> > export D=x",
+	}, "\n")
+	entries := parseTrace(raw)
+	got := make([]string, 0, len(entries))
+	for _, e := range entries {
+		got = append(got, fmt.Sprintf("%s:%d", e.Name, e.Line))
+	}
+	want := []string{"FOO:1", "FOO:2", "BAR:2", "BAR:3", "D:5"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

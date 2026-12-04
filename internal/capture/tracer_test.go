@@ -482,3 +482,29 @@ func TestShellWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandKinds(t *testing.T) {
+	if got, err := CommandKinds("zsh", []string{"bad name", "$(x)"}); err != nil || len(got) != 0 {
+		t.Errorf("unsafe names are never sent to the shell: %v %v", got, err)
+	}
+	for _, shell := range []string{"zsh", "bash"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		t.Setenv("HOME", t.TempDir())
+		got, err := CommandKinds(shell, []string{"ls", "cd", "envocabulary-no-such-command"})
+		if err != nil {
+			t.Fatalf("%s: %v", shell, err)
+		}
+		if got["ls"] == "none" || got["ls"] == "" || got["cd"] == "none" || got["cd"] == "" {
+			t.Errorf("%s: ls and cd exist; got %v", shell, got)
+		}
+		if k := got["envocabulary-no-such-command"]; k != "none" {
+			t.Errorf("%s: missing command kind = %q", shell, k)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := CommandKinds("zsh", []string{"ls"}); err == nil {
+		t.Error("expected an error when the shell cannot run")
+	}
+}

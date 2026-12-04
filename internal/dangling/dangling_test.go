@@ -260,7 +260,7 @@ func TestExpand_HomeError(t *testing.T) {
 }
 
 func TestCheck_UnknownKind(t *testing.T) {
-	if got := check("/u/.zshrc", inventory.Item{Kind: "unknown", Name: "X", Line: 1}); got != nil {
+	if got := check("/u/.zshrc", inventory.Item{Kind: "unknown", Name: "X", Line: 1}, nil); got != nil {
 		t.Errorf("unknown kind: %+v", got)
 	}
 }
@@ -271,5 +271,36 @@ func TestFind_EmptyInput(t *testing.T) {
 	}
 	if got := Find([]inventory.File{}); got != nil {
 		t.Errorf("expected nil for empty input; got %+v", got)
+	}
+}
+
+func TestFind_ResolvesUserVariables(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []inventory.File{{
+		Path: "/fake/.zshrc",
+		Role: inventory.RoleCanonicalZsh,
+		Items: []inventory.Item{
+			{Kind: inventory.KindExport, Name: "BREW", Line: 1, Value: dir, TopLevel: true},
+			{Kind: inventory.KindExport, Name: "OK", Line: 2, Value: "$BREW/real", TopLevel: true},
+			{Kind: inventory.KindExport, Name: "GONE", Line: 3, Value: "${BREW}/gone", TopLevel: true},
+			{Kind: inventory.KindExport, Name: "NESTED", Line: 4, Value: "$GONE/x", TopLevel: true},
+			{Kind: inventory.KindExport, Name: "SELF", Line: 5, Value: "$SELF/x", TopLevel: true},
+			{Kind: inventory.KindExport, Name: "UNKNOWN", Line: 6, Value: "$NOPE/x", TopLevel: true},
+		},
+	}}
+	found := Find(files)
+	got := make([]string, 0, len(found))
+	for _, f := range found {
+		got = append(got, f.Name+" "+f.Value)
+	}
+	want := []string{"GONE ${BREW}/gone", "NESTED $GONE/x"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if _, u := TargetsWith(inventory.KindExport, "$SELF/x", DefinedValues(files)); u != UsesVariable {
+		t.Errorf("a self-referencing value stays unresolved; got %q", u)
 	}
 }

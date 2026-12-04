@@ -28,7 +28,7 @@ envocabulary report
 |---|---|---|---|
 | delete | `~/.zshrc:3` | `source ~/.zprofile` | loads ~/.zprofile a second time |
 
-**MISSING FILES**
+**MISSING FILES AND COMMANDS**
 
 | Action | Where | Line/Item | Note |
 |---|---|---|---|
@@ -36,7 +36,7 @@ envocabulary report
 
 In the terminal these are boxed tables sized to the window.
 
-Sections, shown only when they have findings: lines with no effect, PATH, slow at startup, defined more than once, missing files, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
+Sections, shown only when they have findings: lines with no effect, PATH, slow at startup, defined more than once, missing files and commands, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
 
 - `--html` writes the report as a page in the current directory
 - `--demo` runs it on a built-in example config
@@ -80,7 +80,7 @@ Sections, shown only when they have findings: lines with no effect, PATH, slow a
 
 ## Limits
 
-- The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.profile`) and their backup variants, not `$ZDOTDIR`, `~/.config/zsh` or the files you `source`; the report lists those under "not checked".
+- The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.bash_login`, `.profile`) and their backup variants, not `$ZDOTDIR`, `~/.config/zsh` or the files you `source`; the report lists those under "not checked".
 - One assignment per line: `export EDITOR=vim VISUAL=vim` records `EDITOR` only.
 - Paths built from variables other than `$HOME` cannot be checked statically.
 - Not supported: fish, nu, csh/tcsh, PowerShell.

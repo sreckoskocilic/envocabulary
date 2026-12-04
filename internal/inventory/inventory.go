@@ -47,12 +47,12 @@ type File struct {
 
 var (
 	canonicalZshNames  = []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"}
-	canonicalBashNames = []string{".bashrc", ".bash_profile", ".profile"}
+	canonicalBashNames = []string{".bashrc", ".bash_profile", ".bash_login", ".profile"}
 )
 
 var orphanPrefixes = []string{
 	".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
-	".bashrc", ".bash_profile", ".profile",
+	".bashrc", ".bash_profile", ".bash_login", ".profile",
 }
 
 var Discover = discover
@@ -256,7 +256,7 @@ var ZshLoginRank = map[string]int{
 }
 
 var BashLoginRank = map[string]int{
-	".profile": 0, ".bash_profile": 1, ".bashrc": 2,
+	".profile": 0, ".bash_profile": 1, ".bash_login": 1, ".bashrc": 2,
 }
 
 func FileRank(f File) int {

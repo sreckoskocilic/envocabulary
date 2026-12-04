@@ -19,7 +19,7 @@ func newView(r Report) view {
 		{"PATH", r.Paths, false},
 		{"Slow at startup", r.Slow, false},
 		{"Defined more than once", r.Multiple, false},
-		{"Missing files", r.Missing, false},
+		{"Missing files and commands", r.Missing, false},
 		{"Not checked", r.Unchecked, true},
 	}}
 }

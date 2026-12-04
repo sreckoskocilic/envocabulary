@@ -16,7 +16,9 @@ func TestIsDeferredListVar(t *testing.T) {
 		"EDITOR":                     false,
 		"HOME":                       false,
 		"":                           false,
-		"path":                       false,
+		"path":                       true,
+		"fpath":                      true,
+		"Path":                       false,
 	}
 	for name, want := range cases {
 		if got := IsDeferredListVar(name); got != want {

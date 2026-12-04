@@ -11,7 +11,6 @@ import (
 )
 
 var (
-	leadingVarRe    = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
 	guardedSourceRe = regexp.MustCompile(`^(?:\[\[?|test)\s+-[efr]\s+\S+\s*(?:\]\]?)?\s*&&\s*(?:source|\.)\s+([^\s;&|#]+)\s*(?:#.*)?$`)
 	extraAssignRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	keywordDefRe    = regexp.MustCompile(`(^|[;&|]\s*)(export|typeset|declare|readonly)\s+[^=]*=`)
@@ -46,7 +45,7 @@ func (c gapChecker) finding(it inventory.Item, hasItem, top bool, line, where st
 			target = m[1]
 		}
 	}
-	if reason == "" {
+	if reason == "" || reason == "eval" && c.live {
 		return Finding{}, false
 	}
 	f := Finding{Action: "check", Where: where, Line: line, Note: reason}
@@ -60,7 +59,7 @@ func (c gapChecker) finding(it inventory.Item, hasItem, top bool, line, where st
 }
 
 func uncheckedLines(files []inventory.File, covered map[string]bool, home string, live bool) []Finding {
-	c := gapChecker{scanned: map[string]bool{}, vars: definedValues(files), home: home, live: live}
+	c := gapChecker{scanned: map[string]bool{}, vars: dangling.DefinedValues(files), home: home, live: live}
 	for _, f := range files {
 		c.scanned[f.Path] = true
 	}
@@ -96,20 +95,20 @@ func itemGap(it inventory.Item, line string, scanned map[string]bool, vars map[s
 	case inventory.KindSource:
 		return sourceGap(it.Name, scanned, vars)
 	case inventory.KindExport, inventory.KindAssign:
-		if model.IsDeferredListVar(it.Name) {
-			return ""
-		}
 		if zshListArrays[it.Name] {
 			return noteArrayForm
 		}
-		if _, u := dangling.Targets(it.Kind, it.Value); u != dangling.Resolved {
+		if model.IsDeferredListVar(it.Name) {
+			return ""
+		}
+		if _, u := dangling.TargetsWith(it.Kind, it.Value, vars); u != dangling.Resolved {
 			return noteUnresolved
 		}
 		if it.Kind == inventory.KindExport && hasExtraAssignment(line) {
 			return "multiple assignments"
 		}
 	case inventory.KindAlias:
-		if _, u := dangling.Targets(it.Kind, it.Value); u != dangling.Resolved {
+		if _, u := dangling.TargetsWith(it.Kind, it.Value, vars); u != dangling.Resolved {
 			return noteUnresolved
 		}
 	case inventory.KindFunction:
@@ -118,7 +117,7 @@ func itemGap(it inventory.Item, line string, scanned map[string]bool, vars map[s
 }
 
 func sourceGap(target string, scanned map[string]bool, vars map[string]string) string {
-	targets, u := dangling.Targets(inventory.KindSource, expandVar(target, vars))
+	targets, u := dangling.TargetsWith(inventory.KindSource, target, vars)
 	for _, t := range targets {
 		if thirdParty(t.Path) {
 			return noteThirdParty
@@ -142,7 +141,7 @@ var thirdPartyDirs = []string{
 }
 
 func thirdPartyItem(target string, vars map[string]string, home string) string {
-	targets, _ := dangling.Targets(inventory.KindSource, expandVar(target, vars))
+	targets, _ := dangling.TargetsWith(inventory.KindSource, target, vars)
 	for _, t := range targets {
 		if thirdParty(t.Path) {
 			return tildePath(t.Path, home)
@@ -158,32 +157,6 @@ func thirdParty(p string) bool {
 		}
 	}
 	return false
-}
-
-func expandVar(target string, vars map[string]string) string {
-	t := strings.Trim(target, `"'`)
-	if m := leadingVarRe.FindStringSubmatch(t); m != nil {
-		name := m[1] + m[2]
-		if v, ok := vars[name]; ok && name != "HOME" {
-			return v + t[len(m[0]):]
-		}
-	}
-	return t
-}
-
-func definedValues(files []inventory.File) map[string]string {
-	vars := map[string]string{}
-	for _, f := range files {
-		if f.Role == inventory.RoleOrphan {
-			continue
-		}
-		for _, it := range f.Items {
-			if (it.Kind == inventory.KindExport || it.Kind == inventory.KindAssign) && it.TopLevel {
-				vars[it.Name] = it.Value
-			}
-		}
-	}
-	return vars
 }
 
 func hasExtraAssignment(line string) bool {

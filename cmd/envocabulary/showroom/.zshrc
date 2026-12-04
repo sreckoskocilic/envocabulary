@@ -31,3 +31,4 @@ greet() {
 greet() {
   echo hello
 }
+alias kc=kubectl-not-installed

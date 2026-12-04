@@ -74,11 +74,18 @@ func BuildWithLive(files []inventory.File, live *Live) Report {
 		}
 	}
 	r.addDuplicates(files, lines, live, home)
+	sites := collectEvals(files)
+	sets := evalSets(sites, live)
+	r.addRepeatedEvals(sites, sets, lines, home)
+	if live != nil {
+		r.addEvalOverrides(files, sites, sets, lines, live, home)
+	}
 	r.Missing = missingTargets(files, lines, home)
 	if live != nil {
 		r.Live = true
 		r.Paths = pathFindings(live, sourcedTwice(files, home), lines, home)
 		r.Slow = slowDefinitions(files, live, lines, home)
+		r.Missing = append(r.Missing, missingCommands(files, live, lines, home)...)
 	}
 	covered := map[string]bool{}
 	for _, found := range [][]Finding{r.NoEffect, r.Paths, r.Slow, r.Multiple, r.Missing} {
@@ -149,7 +156,7 @@ func (r *Report) addDuplicates(files []inventory.File, lines map[string][]string
 			}
 			kept = append(kept, l)
 		}
-		if len(kept) > 0 {
+		if len(kept) > 0 && !dedup.Accumulates(*g, lines) {
 			r.addMultiple(g, kept, lines, last, home)
 		}
 	}

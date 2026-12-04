@@ -216,6 +216,7 @@ func parseTrace(s string) []model.TraceEntry {
 	currentFile := ""
 	pendingSource := ""
 	evals := evalLines{}
+	var body evalBody
 
 	for _, line := range lines {
 		m := traceLineRe.FindStringSubmatch(line)
@@ -224,20 +225,14 @@ func parseTrace(s string) []model.TraceEntry {
 		}
 		file, lineStr, ctx, rest := m[2], m[3], m[4], m[5]
 		ln, _ := strconv.Atoi(lineStr)
+		ln = body.resolve(file, len(m[1]), ln)
 		ln, isEval := evals.resolve(file, ctx, rest, ln)
+		if isEval {
+			body = evalBody{file: file, line: ln, depth: len(m[1]), active: true}
+		}
 
 		if file != currentFile {
-			if pendingSource != "" && sourceTargets(pendingSource, file) {
-				if idx := fileIndex(stack, file); idx >= 0 {
-					stack = stack[:idx+1]
-				} else {
-					stack = append(stack, file)
-				}
-			} else if idx := fileIndex(stack, file); idx >= 0 {
-				stack = stack[:idx+1]
-			} else {
-				stack = []string{file}
-			}
+			stack = enterFile(stack, pendingSource, file)
 			currentFile = file
 		}
 
@@ -264,6 +259,22 @@ func parseTrace(s string) []model.TraceEntry {
 	return entries
 }
 
+// Bash has no (eval) marker: an eval body is traced one "+" deeper, with line numbers offset from the eval.
+type evalBody struct {
+	file   string
+	line   int
+	depth  int
+	active bool
+}
+
+func (b *evalBody) resolve(file string, depth, ln int) int {
+	if b.active && file == b.file && depth > b.depth {
+		return b.line
+	}
+	b.active = false
+	return ln
+}
+
 type evalLines map[string]int
 
 func (e evalLines) resolve(file, ctx, rest string, ln int) (int, bool) {
@@ -277,6 +288,16 @@ func (e evalLines) resolve(file, ctx, rest string, ln int) (int, bool) {
 		e[file] = ln
 	}
 	return ln, isEval
+}
+
+func enterFile(stack []string, pendingSource, file string) []string {
+	if idx := fileIndex(stack, file); idx >= 0 {
+		return stack[:idx+1]
+	}
+	if pendingSource != "" && sourceTargets(pendingSource, file) {
+		return append(stack, file)
+	}
+	return []string{file}
 }
 
 func fileIndex(stack []string, file string) int {
@@ -363,4 +384,44 @@ func closingQuote(s string, i int, quote byte, escapes bool) int {
 		}
 	}
 	return len(s)
+}
+
+var commandNameRe = regexp.MustCompile(`^[A-Za-z0-9_.+-]+$`)
+
+var CommandKinds = commandKinds
+
+func commandKinds(shell string, names []string) (map[string]string, error) {
+	var safe []string
+	for _, n := range names {
+		if commandNameRe.MatchString(n) {
+			safe = append(safe, n)
+		}
+	}
+	if len(safe) == 0 {
+		return map[string]string{}, nil
+	}
+	script := "whence -w -- " + strings.Join(safe, " ")
+	if shell == "bash" {
+		script = "for n in " + strings.Join(safe, " ") + `; do printf '%s: %s\n' "$n" "$(type -t -- "$n" || echo none)"; done`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), traceTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", script)
+	cmd.WaitDelay = waitDelay
+	out, err := cmd.Output()
+	if len(out) == 0 && err != nil {
+		return nil, fmt.Errorf("%s: checking alias commands: %w", shell, err)
+	}
+	wanted := map[string]bool{}
+	for _, n := range safe {
+		wanted[n] = true
+	}
+	kinds := map[string]string{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		name, kind, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		if ok && wanted[name] {
+			kinds[name] = kind
+		}
+	}
+	return kinds, nil
 }

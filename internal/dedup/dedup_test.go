@@ -276,3 +276,35 @@ func TestOverrides(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovable_WinnerReadsTheOldValue(t *testing.T) {
+	lines := []string{
+		"export FOO=1",
+		`export FOO="$FOO:2"`,
+		"alias ll='ls'",
+		"alias ll='ll -G'",
+		"export BAR=1",
+		"export BAR=2",
+	}
+	at := func(name string, line int) Occurrence {
+		return Occurrence{File: "/z/.zshrc", Name: name, Line: line, TopLevel: true}
+	}
+	if _, ok := Removable(at("FOO", 2), at("FOO", 1), lines); ok {
+		t.Error("FOO=1 is read by the next line; deleting it changes FOO")
+	}
+	if _, ok := Removable(at("ll", 4), at("ll", 3), lines); ok {
+		t.Error("the later alias uses the earlier one")
+	}
+	if _, ok := Removable(at("BAR", 6), at("BAR", 5), lines); !ok {
+		t.Error("BAR=2 does not read BAR")
+	}
+}
+
+func TestAccumulates(t *testing.T) {
+	lines := map[string][]string{"/z": {"FOO=1", `FOO="$FOO 2"`, "BAR=1", "BAR=2"}}
+	foo := Group{Name: "FOO", Winner: Occurrence{File: "/z", Name: "FOO", Line: 2}, Losers: []Occurrence{{File: "/z", Name: "FOO", Line: 1}}}
+	bar := Group{Name: "BAR", Winner: Occurrence{File: "/z", Name: "BAR", Line: 4}, Losers: []Occurrence{{File: "/z", Name: "BAR", Line: 3}}}
+	if !Accumulates(foo, lines) || Accumulates(bar, lines) {
+		t.Error("FOO extends itself, BAR does not")
+	}
+}

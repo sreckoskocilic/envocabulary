@@ -247,8 +247,8 @@ Usage:
   envocabulary inventory
 
 Scans $HOME only: .zshenv .zprofile .zshrc .zlogin .zlogout .bashrc
-.bash_profile .profile, plus variants of those names (NAME.*, NAME_*, NAME-*,
-e.g. .zshrc.backup) as orphans. $ZDOTDIR, ~/.config/zsh, /etc and files you
+.bash_profile .bash_login .profile, plus variants of those names (NAME.*,
+NAME_*, NAME-*, e.g. .zshrc.backup) as orphans. $ZDOTDIR, ~/.config/zsh, /etc and files you
 source are not scanned. Counts cover exports, assigns, aliases, functions and
 source lines; one definition per line.
 
@@ -270,7 +270,7 @@ incomplete.
 
 Flags:
   --orphans       also include zsh backup/variant files (.zshrc.backup, ...); with --bash, bash variants too. Never annotated by --dedup
-  --bash          also include .bashrc / .bash_profile / .profile
+  --bash          also include .bashrc / .bash_profile / .bash_login / .profile
   -n              prefix each line with its source line number
   --dedup         comment out lines overridden by a later writer in the same
                   file, outside any function or block, with nothing but plain
@@ -701,14 +701,16 @@ Sections, only those with findings are printed; each row says what to do:
                            (duplicates) or do not exist
   Slow at startup          definitions that run a command at every shell
                            start, with the current result to paste instead
-  Defined more than once   everything else set in several places; the one
+  Defined more than once   everything else set in several places, including
+                           names an eval sets and repeated eval lines; the one
                            active now stays
-  Missing files            source lines, path exports and paths in aliases
-                           whose target does not exist
+  Missing files and       source lines, path exports and paths in aliases
+  commands                 whose target does not exist, and aliases whose
+                           command your shell does not know
   Not checked              lines none of the checks above could cover (a
-                           sourced file, eval, a path built from a variable,
-                           a form the parser does not read), with why; look
-                           at them yourself
+                           sourced file, an eval with --static, a path built
+                           from a variable, a form the parser does not read),
+                           with why; look at them yourself
 
 PATH, Slow at startup and the active values come from tracing a login shell, like
 scan and path; --static skips that. A file that cannot be read is named at the
@@ -826,11 +828,21 @@ func collectLive(stderr io.Writer, files []inventory.File) *report.Live {
 		}
 	}
 	slices.Sort(names)
+	role := inventory.RoleCanonicalZsh
+	if shell == "bash" {
+		role = inventory.RoleCanonicalBash
+	}
+	commands, err := capture.CommandKinds(shell, report.AliasCommands(files, role))
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: %v; alias commands not checked\n", err)
+	}
 	return &report.Live{
 		Env:       env,
 		Trace:     trace,
 		Paths:     collectBreakdowns(names, env, pathTrace),
 		PathFiles: inventory.FilterFiles(files, shell == "bash", false),
+		Role:      role,
+		Commands:  commands,
 	}
 }
 
