@@ -75,6 +75,9 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - name: Run tests with coverage
+        env:
+          ADVICE_RUNS: 60
+          ADVICE_SEED: ${{ github.run_id }}
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
       - name: Coverage threshold gate
         run: |

@@ -52,6 +52,19 @@ func TestTargets(t *testing.T) {
 	}
 }
 
+func TestFind_InaccessibleIsNotMissing(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(loop) {
+		t.Error("only a path that is certainly absent may be reported as missing")
+	}
+	if exists(loop + "-gone") {
+		t.Error("an absent path must be reported as missing")
+	}
+}
+
 func TestExpand_Tilde(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

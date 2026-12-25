@@ -657,6 +657,27 @@ func TestBuild_SourceDeletedOnlyWhenPlain(t *testing.T) {
 	}
 }
 
+func TestSurvives(t *testing.T) {
+	c := &pathCollector{lines: map[string][]string{"/u/.zshrc": {
+		`export PATH="$HOME/bin:$PATH"`, "if true; then", `export PATH="$HOME/bin:$PATH"`, "fi", `export PATH="$PATH:$HOME/bin"`,
+	}}}
+	at := func(file string, line int) pathentry.Entry { return pathentry.Entry{File: file, Line: line} }
+	for _, tc := range []struct {
+		why           string
+		kept, dropped pathentry.Entry
+		want          bool
+	}{
+		{"added earlier at top level", at("/u/.zshrc", 1), at("/u/.zshrc", 5), true},
+		{"added later", at("/u/.zshrc", 5), at("/u/.zshrc", 1), false},
+		{"added inside a block", at("/u/.zshrc", 3), at("/u/.zshrc", 5), false},
+		{"added by another file", at("/u/.zprofile", 1), at("/u/.zshrc", 5), false},
+	} {
+		if got := c.survives(tc.kept, tc.dropped); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.why, got, tc.want)
+		}
+	}
+}
+
 func TestWithoutDirs(t *testing.T) {
 	cases := []struct {
 		line, dir, want string

@@ -39,6 +39,7 @@ In the terminal these are boxed tables sized to the window.
 - `delete`: removing the whole line leaves the rest of your environment as it is
 - `replace`: only part of the line is unused; the note has the new line to paste
 - `check`: the files alone do not prove it is safe, you decide
+- `skipped`: loads a third-party tool such as Oh My Zsh or nvm, or is a zsh `fpath=(...)` list; not checked, nothing to do
 
 Values that look like secrets are shown as `[hidden]`; other values are printed, so read a report before sharing it.
 
@@ -53,15 +54,16 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
     $ envocabulary explain --chain JAVA_HOME
     JAVA_HOME
       origin   shell-file
-      primary  ~/helpers.sh:3
-      chain    ~/.zshrc → ~/helpers.sh
+      primary  /Users/me/helpers.sh:3
+      chain    /Users/me/.zshrc → /Users/me/helpers.sh
       writers
-        ~/.zshenv:8
-        ~/helpers.sh:3  (winner)
+        /Users/me/.zshenv:8
+        /Users/me/helpers.sh:3  (winner)  (via /Users/me/.zshrc)
+      value    [hidden, use --values]
 
     $ envocabulary path PATH
     ## PATH
-      /opt/homebrew/bin       ~/.zprofile:6
+      /opt/homebrew/bin       /Users/me/.zprofile:6
       /usr/local/bin          /etc/zprofile:11
       /usr/bin                inherited
 
@@ -86,7 +88,8 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
 
 ## Limits
 
-- The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.bash_login`, `.profile`) and their backup variants, not `$ZDOTDIR`, `~/.config/zsh` or the files you `source`; the report lists those under "not checked".
+- The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.bash_login`, `.profile`) and their backup variants. Files you `source` are not read; the report lists them under "not checked".
+- Config moved elsewhere with `$ZDOTDIR` (e.g. `~/.config/zsh`) is not read, and the report does not mention it: "Nothing to clean up" says nothing about those files.
 - One assignment per line: `export EDITOR=vim VISUAL=vim` records `EDITOR` only.
 - Paths built from variables other than `$HOME` cannot be checked statically.
 - Not supported: fish, nu, csh/tcsh, PowerShell.

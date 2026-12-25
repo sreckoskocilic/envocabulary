@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sreckoskocilic/envocabulary/internal/capture"
 	"github.com/sreckoskocilic/envocabulary/internal/dangling"
@@ -443,6 +445,67 @@ func TestRunClean_FullMode(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "stripped (--full mode)") {
 		t.Errorf("expected stats line on stderr; got:\n%s", stderr.String())
+	}
+}
+
+func TestRun_NeverChangesTheConfig(t *testing.T) {
+	setupFakeShellHome(t, map[string]string{
+		".zshrc":        "# export OLD=1\nexport A=1\nexport A=2\nsource ~/gone.sh\nexport PATH=/gone:$PATH\n",
+		".bashrc":       "# export OLD=1\nexport B=1\nexport B=2\n",
+		".zshrc.backup": "export LOST=1\n",
+	})
+	home := os.Getenv("HOME")
+	zshrc := filepath.Join(home, ".zshrc")
+	stubCurrentEnv(t, map[string]string{"A": "2", "PATH": "/gone:/usr/bin:/usr/bin"}, nil)
+	stubTrace(t, []model.TraceEntry{{File: zshrc, Line: 5, Name: "PATH", Raw: "export PATH=/gone:/usr/bin"}}, nil)
+	old := time.Now().Add(-time.Hour)
+	snapshot := func() string {
+		var b strings.Builder
+		entries, err := os.ReadDir(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			info, err := e.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(home, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%s %s %s\n%s", e.Name(), info.Mode(), info.ModTime(), data)
+		}
+		return b.String()
+	}
+	for _, name := range []string{".zshrc", ".bashrc", ".zshrc.backup"} {
+		if err := os.Chtimes(filepath.Join(home, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshot()
+	for _, args := range [][]string{
+		{"scan"},
+		{"explain", "A"},
+		{"path"},
+		{"path", "--check"},
+		{"inventory"},
+		{"catalog", "--dedup"},
+		{"dedup", "--bash"},
+		{"dangling", "--bash", "--orphans"},
+		{"lost"},
+		{"clean", zshrc},
+		{"clean", "--full", zshrc},
+		{"report", "--bash"},
+		{"report", "--static"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code == 2 || stdout.Len() == 0 {
+			t.Errorf("%v did not run: code %d, %s", args, code, stderr.String())
+		}
+		if after := snapshot(); after != before {
+			t.Fatalf("%v changed the config\nbefore:\n%s\nafter:\n%s", args, before, after)
+		}
 	}
 }
 
@@ -1006,7 +1069,15 @@ func TestRunReport_HTMLCloseError(t *testing.T) {
 func TestMain(m *testing.M) {
 	tracedStartup = func(capture.Tracer) ([]model.TraceEntry, error) { return nil, nil }
 	capture.CommandKinds = func(string, []string) (map[string]string, error) { return map[string]string{}, nil }
-	os.Exit(m.Run())
+	home, err := os.MkdirTemp("", "envocabulary-test-home")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Unsetenv("ZDOTDIR")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }
 
 func stubCurrentEnv(t *testing.T, env map[string]string, err error) {

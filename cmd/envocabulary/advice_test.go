@@ -197,6 +197,9 @@ func adviceHome(t *testing.T) string {
 func needShell(t *testing.T, shell string) {
 	t.Helper()
 	if _, err := exec.LookPath(shell); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("CI must have %s", shell)
+		}
 		t.Skip(shell + " not installed")
 	}
 	orig := tracedStartup
@@ -214,6 +217,8 @@ func TestAdvice_TypicalConfigs(t *testing.T) {
 		"zsh-tools":    {"delete": 2},
 		"zsh-tangled":  {},
 		"bash-tangled": {},
+		"zsh-path":     {"check": 4},
+		"bash-path":    {"check": 4},
 	}
 	dirs, err := os.ReadDir("testdata/configs")
 	if err != nil {
@@ -240,7 +245,10 @@ func TestAdvice_TypicalConfigs(t *testing.T) {
 				config[f.Name()] = string(data)
 			}
 			got := checkAdvice(t, shell, adviceHome(t), config)
-			for _, action := range []string{"delete", "replace"} {
+			for _, action := range []string{"delete", "replace", "check"} {
+				if action == "check" && !strings.HasSuffix(d.Name(), "-path") {
+					continue
+				}
 				if got[action] != want[d.Name()][action] {
 					t.Errorf("%d × %s, want %d", got[action], action, want[d.Name()][action])
 				}
@@ -267,6 +275,30 @@ var (
 	shellFiles = map[string][]string{"zsh": {".zshenv", ".zprofile", ".zshrc"}, "bash": {".bash_profile", ".bashrc"}}
 )
 
+func TestPath_IgnoresTheInheritedPath(t *testing.T) {
+	for shell, rc := range map[string]string{"zsh": ".zshrc", "bash": ".bash_profile"} {
+		t.Run(shell, func(t *testing.T) {
+			needShell(t, shell)
+			home := t.TempDir()
+			applyAdvice(t, home, map[string]string{rc: `case ":$PATH:" in *:/gone:*) ;; *) export PATH="/gone:$PATH" ;; esac`}, nil)
+			t.Setenv("HOME", home)
+			t.Setenv("SHELL", "/bin/"+shell)
+			t.Setenv("PATH", "/gone:"+capture.BaselinePath)
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"path", "PATH"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), rc+":1") {
+				t.Errorf("path must find the line although /gone is already inherited; code %d\n%s%s", code, stdout.String(), stderr.String())
+			}
+			r, err := buildReport(io.Discard, false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Paths) != 1 || r.Paths[0].Where != "~/"+rc+":1" {
+				t.Errorf("report must find the line although /gone is already inherited; got %+v", r.Paths)
+			}
+		})
+	}
+}
+
 func TestAdvice_RandomConfigs(t *testing.T) {
 	runs := 25
 	if n, err := strconv.Atoi(os.Getenv("ADVICE_RUNS")); err == nil {
@@ -276,6 +308,7 @@ func TestAdvice_RandomConfigs(t *testing.T) {
 	for _, shell := range []string{"zsh", "bash"} {
 		t.Run(shell, func(t *testing.T) {
 			needShell(t, shell)
+			t.Logf("ADVICE_RUNS=%d ADVICE_SEED=%d", runs, seed)
 			rng := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // reproducible test input
 			pool := slices.Concat(commonLines, shellLines[shell])
 			home := adviceHome(t)

@@ -16,10 +16,11 @@ import (
 	"github.com/sreckoskocilic/envocabulary/internal/model"
 )
 
-const (
-	traceTimeout  = 30 * time.Second
-	waitDelay     = 5 * time.Second
-	maxTraceBytes = 100 * 1024 * 1024
+const maxTraceBytes = 100 * 1024 * 1024
+
+var (
+	traceTimeout = 30 * time.Second
+	waitDelay    = 5 * time.Second
 )
 
 var errTraceTooLarge = errors.New("trace output exceeded 100 MB; shell startup may contain a loop")

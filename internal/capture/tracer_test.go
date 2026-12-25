@@ -7,11 +7,69 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sreckoskocilic/envocabulary/internal/model"
 )
+
+var startupFile = map[string]string{"zsh": ".zshrc", "bash": ".bash_profile"}
+
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "envocabulary-test-home")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Unsetenv("ZDOTDIR")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+func hasShell(t *testing.T, shell string) bool {
+	t.Helper()
+	_, err := exec.LookPath(shell)
+	if err != nil && os.Getenv("CI") != "" {
+		t.Fatalf("CI must have %s", shell)
+	}
+	return err == nil
+}
+
+func needShell(t *testing.T, shell string) {
+	t.Helper()
+	if !hasShell(t, shell) {
+		t.Skip(shell + " not installed")
+	}
+}
+
+func startupHome(t *testing.T, shell, rc string) {
+	t.Helper()
+	needShell(t, shell)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, startupFile[shell]), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func shellTracer(t *testing.T, shell string) Tracer {
+	t.Helper()
+	tracer, err := TracerForShell(shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tracer
+}
+
+func setDuration(t *testing.T, d *time.Duration, v time.Duration) {
+	t.Helper()
+	orig := *d
+	t.Cleanup(func() { *d = orig })
+	*d = v
+}
 
 type fakeTracer struct {
 	output string
@@ -134,13 +192,26 @@ func TestEnvWithPS4_StripsPreexistingPS4(t *testing.T) {
 	}
 }
 
-func TestZshTracer_Smoke(t *testing.T) {
-	out, err := ZshTracer{}.RawTrace()
-	if err != nil {
-		t.Logf("zsh tracer error (acceptable, e.g. no zsh installed): %v", err)
-		return
+func TestTracer_AttributesStartupFiles(t *testing.T) {
+	for shell, rc := range startupFile {
+		t.Run(shell, func(t *testing.T) {
+			startupHome(t, shell, "\nexport FROM_RC=1\nfalse\n")
+			trace, err := TracedStartupWith(shellTracer(t, shell))
+			if err != nil {
+				t.Fatalf("a failing last line is not an early exit: %v", err)
+			}
+			want := filepath.Join(os.Getenv("HOME"), rc)
+			for _, e := range trace {
+				if e.Name == "FROM_RC" {
+					if e.File != want || e.Line != 2 {
+						t.Errorf("got %s:%d, want %s:2", e.File, e.Line, want)
+					}
+					return
+				}
+			}
+			t.Errorf("FROM_RC not traced; got %+v", trace)
+		})
 	}
-	t.Logf("zsh tracer produced %d bytes of trace output", len(out))
 }
 
 func TestZshTracer_ErrorWhenZshUnavailable(t *testing.T) {
@@ -151,14 +222,14 @@ func TestZshTracer_ErrorWhenZshUnavailable(t *testing.T) {
 	}
 }
 
-func TestCurrentEnv_Smoke(t *testing.T) {
+func TestCurrentEnv(t *testing.T) {
+	t.Setenv("ENVOCABULARY_TEST", "two\nlines")
 	got, err := CurrentEnv()
 	if err != nil {
-		t.Logf("env -0 unavailable (acceptable in restricted environments): %v", err)
-		return
+		t.Fatal(err)
 	}
-	if len(got) == 0 {
-		t.Errorf("expected at least one env var")
+	if got["ENVOCABULARY_TEST"] != "two\nlines" {
+		t.Errorf("got %q", got["ENVOCABULARY_TEST"])
 	}
 }
 
@@ -170,13 +241,36 @@ func TestCurrentEnv_ErrorWhenEnvBinaryMissing(t *testing.T) {
 	}
 }
 
-func TestBashTracer_Smoke(t *testing.T) {
-	out, err := BashTracer{}.RawTrace()
-	if err != nil {
-		t.Logf("bash tracer error (acceptable, e.g. no bash installed): %v", err)
-		return
+func TestTracer_TimeoutKeepsPartialTrace(t *testing.T) {
+	setDuration(t, &traceTimeout, 3*time.Second)
+	setDuration(t, &waitDelay, 200*time.Millisecond)
+	for shell := range startupFile {
+		t.Run(shell, func(t *testing.T) {
+			startupHome(t, shell, "export EARLY=1\nsleep 20\n")
+			trace, err := TracedStartupWith(shellTracer(t, shell))
+			if err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Errorf("want a timeout error, got %v", err)
+			}
+			if !slices.ContainsFunc(trace, func(e model.TraceEntry) bool { return e.Name == "EARLY" }) {
+				t.Errorf("lines before the timeout must be kept; got %+v", trace)
+			}
+		})
 	}
-	t.Logf("bash tracer produced %d bytes of trace output", len(out))
+}
+
+func TestTracer_DropsHalfWrittenLastLine(t *testing.T) {
+	for shell := range startupFile {
+		t.Run(shell, func(t *testing.T) {
+			startupHome(t, shell, "export EARLY=1\nexec sh -c 'printf half-a-line >&2; exit 3'\n")
+			out, err := shellTracer(t, shell).RawTrace()
+			if err == nil {
+				t.Error("want an incomplete-trace error")
+			}
+			if !strings.Contains(out, "EARLY") || !strings.HasSuffix(out, "\n") {
+				t.Errorf("want whole lines only; got:\n%s", out)
+			}
+		})
+	}
 }
 
 func TestBashTracer_ErrorWhenBashUnavailable(t *testing.T) {
@@ -354,9 +448,7 @@ func TestBaselineListValue(t *testing.T) {
 }
 
 func TestZshDefaultFpath(t *testing.T) {
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh not installed")
-	}
+	needShell(t, "zsh")
 	if got := zshDefaultFpath(); !strings.Contains(got, "/") {
 		t.Errorf("zsh default fpath = %q", got)
 	}
@@ -387,9 +479,7 @@ func TestSourceTargets(t *testing.T) {
 }
 
 func TestZshTracer_FunctionAndEvalLinesAreFileRelative(t *testing.T) {
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh not installed")
-	}
+	needShell(t, "zsh")
 	dir := t.TempDir()
 	rc := "# header\nsetvar() {\n  export FN_LINE_VAR=1\n}\nsetvar\neval 'export EVAL_LINE_A=1\nexport EVAL_LINE_B=2'\n"
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
@@ -428,9 +518,7 @@ func TestTracedStartupWith_KeepsPartialTraceWithError(t *testing.T) {
 }
 
 func TestZshTracer_EarlyExitReportsIncompleteTrace(t *testing.T) {
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh not installed")
-	}
+	needShell(t, "zsh")
 	dir := t.TempDir()
 	rc := "export BEFORE_EXIT=1\nexit 3\nexport AFTER_EXIT=1\n"
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
@@ -448,27 +536,23 @@ func TestZshTracer_EarlyExitReportsIncompleteTrace(t *testing.T) {
 	}
 }
 
-func TestZshTracer_BackgroundChildIsNotIncomplete(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits out WaitDelay")
-	}
-	if _, err := exec.LookPath("zsh"); err != nil {
-		t.Skip("zsh not installed")
-	}
-	dir := t.TempDir()
-	rc := "export WITH_DAEMON=1\n(sleep 8 &)\n"
-	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(rc), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ZDOTDIR", dir)
-	t.Setenv("HOME", dir)
-
-	out, err := ZshTracer{}.RawTrace()
-	if err != nil {
-		t.Fatalf("a backgrounded descendant holding stderr is not an incomplete trace; got %v", err)
-	}
-	if !strings.Contains(out, "WITH_DAEMON") {
-		t.Errorf("trace missing; got:\n%s", out)
+func TestTracer_BackgroundChildDoesNotHoldTheTrace(t *testing.T) {
+	setDuration(t, &waitDelay, 500*time.Millisecond)
+	for shell := range startupFile {
+		t.Run(shell, func(t *testing.T) {
+			startupHome(t, shell, "export WITH_DAEMON=1\n(sleep 20 &)\n")
+			start := time.Now()
+			out, err := shellTracer(t, shell).RawTrace()
+			if err != nil {
+				t.Fatalf("a backgrounded descendant holding stderr is not an incomplete trace; got %v", err)
+			}
+			if took := time.Since(start); took > 15*time.Second {
+				t.Errorf("waited %s for the background child", took)
+			}
+			if !strings.Contains(out, "WITH_DAEMON") {
+				t.Errorf("trace missing; got:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -489,10 +573,9 @@ func TestCommandKinds(t *testing.T) {
 		t.Errorf("unsafe names are never sent to the shell: %v %v", got, err)
 	}
 	for _, shell := range []string{"zsh", "bash"} {
-		if _, err := exec.LookPath(shell); err != nil {
+		if !hasShell(t, shell) {
 			continue
 		}
-		t.Setenv("HOME", t.TempDir())
 		got, err := CommandKinds(shell, []string{"ls", "cd", "envocabulary-no-such-command"})
 		if err != nil {
 			t.Fatalf("%s: %v", shell, err)
@@ -511,9 +594,7 @@ func TestCommandKinds(t *testing.T) {
 }
 
 func TestBashTracer_LongHome(t *testing.T) {
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not installed")
-	}
+	needShell(t, "bash")
 	home := filepath.Join(t.TempDir(), strings.Repeat("long", 20))
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)

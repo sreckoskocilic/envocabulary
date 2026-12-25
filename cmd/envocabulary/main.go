@@ -294,8 +294,9 @@ Usage:
   envocabulary catalog [--orphans] [--bash] [-n] [--dedup]
 
 Prints .zshenv, .zprofile, .zshrc, .zlogin, .zlogout in login order, each under
-a header with its path. Exits 1 if a file could not be read; the output is then
-incomplete.
+a header with its path. A login bash reads only the first of .bash_profile,
+.bash_login and .profile that exists; --bash prints all of them. Exits 1 if a
+file could not be read; the output is then incomplete.
 
 Flags:
   --orphans       also include zsh backup/variant files (.zshrc.backup, ...); with --bash, bash variants too. Never annotated by --dedup
@@ -730,6 +731,8 @@ Actions:
   delete    removing the whole line leaves the rest of the environment as it is
   replace   only part of the line is unused; the note has the new line to paste
   check     not provable from the files alone, you decide
+  skipped   loads a third-party tool (Oh My Zsh, nvm, ...) or is a zsh
+            fpath=(...) list; not checked, nothing to do
 
 Values that look like secrets (names with TOKEN, SECRET, PASSWORD, API_KEY,
 known token formats) are shown as [hidden]; everything else is printed as is,
@@ -761,8 +764,10 @@ Flags:
            mode 0600, and print the file name; a taken name gets a -2, -3, ...
            suffix, nothing is overwritten
   --bash   include bash config files (automatic when $SHELL is bash)
+           a login bash reads only the first of .bash_profile, .bash_login
+           and .profile that exists; the report checks all of them
   --static skip the live checks; only the files are read
-  --demo   run on a built-in example config that shows every kind of finding;
+  --demo   run on a built-in example config with findings in every section;
            it is unpacked to a temporary directory, removed afterwards, and
            your own files are not read (needs zsh)
 
@@ -999,7 +1004,8 @@ replaying the login shell with the list variables reset. zsh array writes
 (path=(...), fpath=(...)) count; appends and subscripts (fpath+=(...),
 fpath[1,0]=...) are not traced. Entries the seed provides (/usr/bin /bin
 /usr/sbin /sbin for PATH, zsh's built-in fpath for FPATH) or that were already
-in the env before login show as inherited.
+in the env before login show as inherited, and so do entries added by an append
+that is not traced: inherited does not prove your files did not add it.
 
 Arguments:
   VARNAME...      PATH MANPATH FPATH INFOPATH CDPATH DYLD_* (default: all present)
