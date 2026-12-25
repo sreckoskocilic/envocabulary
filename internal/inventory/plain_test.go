@@ -26,6 +26,13 @@ func TestIsPlainDefinition(t *testing.T) {
 		{"source ~/x", false},
 		{"foo() { :; }", false},
 		{"echo hi", false},
+		{"X=1 touch y", false},
+		{"A=1 B=2", true},
+		{"export A", false},
+		{"export A=${B:?no}", false},
+		{"HOME=/x", false},
+		{`A=a\ b`, true},
+		{"alias -g G='| grep'", true},
 		{"", false},
 	}
 	for _, tc := range tests {

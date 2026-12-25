@@ -26,15 +26,21 @@ envocabulary report
 
 | Action | Where | Line/Item | Note |
 |---|---|---|---|
-| delete | `~/.zshrc:3` | `source ~/.zprofile` | loads ~/.zprofile a second time |
+| replace | `~/.zshrc:9` | `export PATH="$HOME/bin:/opt/old/bin:$PATH"` | new line: `export PATH="$HOME/bin:$PATH"`<br>/opt/old/bin: does not exist; it can go if you no longer need it |
 
 **MISSING FILES AND COMMANDS**
 
 | Action | Where | Line/Item | Note |
 |---|---|---|---|
-| fix or delete | `~/.zprofile:2` | `export LDFLAGS="-L/usr/local/opt/icu4c/lib"` | /usr/local/opt/icu4c/lib does not exist |
+| check | `~/.zprofile:2` | `export LDFLAGS="-L/usr/local/opt/icu4c/lib"` | /usr/local/opt/icu4c/lib does not exist |
 
 In the terminal these are boxed tables sized to the window.
+
+- `delete`: removing the whole line leaves the rest of your environment as it is
+- `replace`: only part of the line is unused; the note has the new line to paste
+- `check`: the files alone do not prove it is safe, you decide
+
+Values that look like secrets are shown as `[hidden]`; other values are printed, so read a report before sharing it.
 
 Sections, shown only when they have findings: lines with no effect, PATH, defined more than once, missing files and commands, and not checked (what the tool could not verify, so a clean report is not mistaken for a complete one).
 
@@ -76,7 +82,7 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
 | `catalog` | all config files in the order the shell reads them |
 | `clean [--full] FILE` | commented-out code and boilerplate a file could lose; prints, never writes |
 
-`envocabulary <command> -h` for flags. Exit codes: 0 ok, 1 error or findings from `dangling` / `path --check`, 2 usage error.
+`envocabulary <command> -h` for flags. Exit codes: 0 ok, 1 error, findings from `dangling` / `path --check`, or a file `dangling` could not read, 2 usage error.
 
 ## Limits
 

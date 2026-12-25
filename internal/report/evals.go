@@ -17,7 +17,6 @@ type evalSite struct {
 	file string
 	line int
 	text string
-	top  bool
 	role inventory.Role
 }
 
@@ -27,7 +26,6 @@ func collectEvals(files []inventory.File) []evalSite {
 		if f.Role == inventory.RoleOrphan || filepath.Base(f.Path) == ".zlogout" {
 			continue
 		}
-		top := inventory.TopLevelLines(f.Lines)
 		embedded := inventory.EmbeddedLines(f.Lines)
 		for i, raw := range f.Lines {
 			line := strings.TrimSpace(raw)
@@ -40,7 +38,7 @@ func collectEvals(files []inventory.File) []evalSite {
 			}
 			out = append(out, evalSite{
 				file: f.Path, line: i + 1, text: strings.Join(strings.Fields(m[1]), " "),
-				top: top[i] && strings.HasPrefix(line, "eval "), role: f.Role,
+				role: f.Role,
 			})
 		}
 	}
@@ -56,28 +54,13 @@ func (r *Report) addRepeatedEvals(sites []evalSite, lines map[string][]string, h
 		if !seen {
 			continue
 		}
-		action := "check"
-		if prev.top && s.top && prev.file == s.file && quietBetween(lines[s.file], prev.line, s.line) {
-			action = "delete"
-		}
 		r.Multiple = append(r.Multiple, Finding{
-			Action: action,
+			Action: "check",
 			Where:  shortPath(s.file, s.line, home),
 			Line:   rawLine(lines, s.file, s.line),
 			Note:   "same eval as " + shortPath(prev.file, prev.line, home),
 		})
 	}
-}
-
-func quietBetween(lines []string, from, to int) bool {
-	for n := from + 1; n < to; n++ {
-		t := strings.TrimSpace(lines[n-1])
-		if t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 func evalSets(sites []evalSite, live *Live) map[evalSite]map[string]bool {
@@ -122,25 +105,15 @@ func (r *Report) addEvalOverrides(files []inventory.File, sites []evalSite, sets
 			if dedup.Accumulates(dedup.Group{Name: it.Name, Winner: dedup.Occurrence{File: f.Path, Name: it.Name, Line: it.Line}}, lines) {
 				continue
 			}
-			if finding, ok := r.evalOverride(f.Path, it, evals, last[it.Name], lines, home); ok {
+			if finding, ok := evalOverride(f.Path, it, evals, last[it.Name], lines, home); ok {
 				r.Multiple = append(r.Multiple, finding)
 			}
 		}
 	}
 }
 
-func (r *Report) evalOverride(file string, it inventory.Item, evals []evalSite, winner model.TraceEntry, lines map[string][]string, home string) (Finding, bool) {
+func evalOverride(file string, it inventory.Item, evals []evalSite, winner model.TraceEntry, lines map[string][]string, home string) (Finding, bool) {
 	own := dedup.Occurrence{File: file, Kind: it.Kind, Name: it.Name, Line: it.Line, TopLevel: it.TopLevel}
-	for _, s := range evals {
-		if s.file != file || s.line <= it.Line {
-			continue
-		}
-		if _, ok := dedup.Removable(dedup.Occurrence{File: s.file, Name: it.Name, Line: s.line, TopLevel: s.top}, own, lines[file]); ok {
-			r.NoEffect = append(r.NoEffect, r.deletion(lines, &own, home, "replaced by eval at "+shortPath(s.file, s.line, home)))
-			return Finding{}, false
-		}
-		break
-	}
 	for _, s := range evals {
 		if s.file == winner.File && s.line == winner.Line {
 			return check(lines, &own, home, "eval at "+shortPath(s.file, s.line, home)+" sets it later and wins"), true

@@ -186,7 +186,7 @@ func extractValue(raw string) string {
 			end := closingParen(raw, i+1)
 			b.WriteString(raw[i:end])
 			i = end - 1
-		case c == ' ' || c == '\t':
+		case strings.IndexByte(" \t;&|<>", c) >= 0:
 			return b.String()
 		default:
 			b.WriteByte(c)

@@ -2,6 +2,7 @@ package capture
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -506,5 +507,40 @@ func TestCommandKinds(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := CommandKinds("zsh", []string{"ls"}); err == nil {
 		t.Error("expected an error when the shell cannot run")
+	}
+}
+
+func TestBashTracer_AsRoot(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	orig := geteuid
+	t.Cleanup(func() { geteuid = orig })
+	geteuid = func() int { return 0 }
+	home, err := os.MkdirTemp("/tmp", "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	for name, content := range map[string]string{
+		".bash_profile": "export FROM_PROFILE=1\n. ~/.bashrc\n",
+		".bashrc":       "\neval 'export FROM_RC=2'\n",
+		".profile":      "export NOT_READ=1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trace, err := TracedStartupWith(BashTracer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, e := range trace {
+		got[e.Name] = fmt.Sprintf("%s:%d %d", filepath.Base(e.File), e.Line, len(e.Chain))
+	}
+	if got["FROM_PROFILE"] != ".bash_profile:1 0" || got["FROM_RC"] != ".bashrc:2 1" || got["NOT_READ"] != "" {
+		t.Errorf("got %v", got)
 	}
 }

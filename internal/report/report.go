@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ type Finding struct {
 	Where  string
 	Line   string
 	Note   string
+	// Replace is the unmasked new line for action "replace"; never render it.
+	Replace string
 }
 
 type UnreadableFile struct {
@@ -92,6 +95,9 @@ func BuildWithLive(files []inventory.File, live *Live) Report {
 		}
 	}
 	r.Unchecked = uncheckedLines(files, covered, home, live != nil)
+	for _, found := range [][]Finding{r.NoEffect, r.Paths, r.Multiple, r.Missing, r.Unchecked} {
+		maskSecrets(found)
+	}
 	return r
 }
 
@@ -105,8 +111,8 @@ func missingTargets(files []inventory.File, lines map[string][]string, home stri
 	found := dangling.Find(canonical)
 	out := make([]Finding, 0, len(found))
 	for _, d := range found {
-		action := "fix or delete"
-		if d.Kind == inventory.KindSource {
+		action := "check"
+		if d.Kind == inventory.KindSource && deadSource(lines[d.File], d.Line) {
 			action = "delete"
 		}
 		out = append(out, Finding{
@@ -117,6 +123,27 @@ func missingTargets(files []inventory.File, lines map[string][]string, home stri
 		})
 	}
 	return out
+}
+
+var (
+	plainSourceRe = regexp.MustCompile(`^(?:source|\.)\s+(?:"([^"\\]+)"|'([^'\\]+)'|([^\s"'\\;&|<>()]+))\s*(?:\s#.*)?$`)
+	homeRefRe     = regexp.MustCompile(`\$HOME\b|\$\{HOME\}`)
+)
+
+func deadSource(lines []string, n int) bool {
+	if !inventory.ProvenTopLevel(lines, n) {
+		return false
+	}
+	m := plainSourceRe.FindStringSubmatch(lines[n-1])
+	if len(m) == 0 || strings.Contains(homeRefRe.ReplaceAllString(m[1]+m[2]+m[3], ""), "$") {
+		return false
+	}
+	for _, line := range lines[n:] {
+		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "#") {
+			return !strings.Contains(t, "$?")
+		}
+	}
+	return true
 }
 
 func fileLines(files []inventory.File) map[string][]string {
@@ -147,8 +174,8 @@ func (r *Report) addDuplicates(files []inventory.File, lines map[string][]string
 		var kept []dedup.Occurrence
 		for _, l := range g.Losers {
 			if l.Kind != inventory.KindFunction && !openArray(l.Value) {
-				if _, ok := dedup.Removable(g.Winner, l, lines[l.File]); ok {
-					r.NoEffect = append(r.NoEffect, r.deletion(lines, &l, home, "replaced by "+shortPath(g.Winner.File, g.Winner.Line, home)))
+				if rest, ok := dedup.Reduce(g.Winner, l, lines[l.File]); ok {
+					r.NoEffect = append(r.NoEffect, removal(lines, &l, home, rest, l.Name+" is replaced by "+shortPath(g.Winner.File, g.Winner.Line, home)))
 					continue
 				}
 			}
@@ -162,7 +189,7 @@ func (r *Report) addDuplicates(files []inventory.File, lines map[string][]string
 
 func (r *Report) addMultiple(g *dedup.Group, kept []dedup.Occurrence, lines map[string][]string, last map[string]model.TraceEntry, home string) {
 	if len(kept) == 1 && g.Kind != inventory.KindFunction && dedup.RedundantCopy(kept[0], g.Winner, lines[g.Winner.File]) {
-		r.Multiple = append(r.Multiple, r.deletion(lines, &g.Winner, home, "same as "+shortPath(kept[0].File, kept[0].Line, home)+", which stays"))
+		r.Multiple = append(r.Multiple, removal(lines, &g.Winner, home, "", "same as "+shortPath(kept[0].File, kept[0].Line, home)+", which stays"))
 		return
 	}
 	all := make([]dedup.Occurrence, 0, len(kept)+1)
@@ -196,12 +223,17 @@ func check(lines map[string][]string, o *dedup.Occurrence, home, note string) Fi
 	return Finding{Action: "check", Where: shortPath(o.File, o.Line, home), Line: rawLine(lines, o.File, o.Line), Note: note}
 }
 
-func (r *Report) deletion(lines map[string][]string, o *dedup.Occurrence, home, note string) Finding {
-	action := "delete"
-	if o.Kind == inventory.KindFunction {
-		action = "delete function"
+func removal(lines map[string][]string, o *dedup.Occurrence, home, rest, note string) Finding {
+	f := Finding{Action: "delete", Where: shortPath(o.File, o.Line, home), Line: rawLine(lines, o.File, o.Line), Note: note}
+	if rest != "" {
+		f.replaceWith(rest)
 	}
-	return Finding{Action: action, Where: shortPath(o.File, o.Line, home), Line: rawLine(lines, o.File, o.Line), Note: note}
+	return f
+}
+
+func (f *Finding) replaceWith(line string) {
+	f.Action, f.Replace = "replace", line
+	f.Note = "new line: " + line + "\n" + f.Note
 }
 
 type sourceLine struct {

@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "export PYENV_SHELL=sh"
+echo "export PATH=\"${PYENV_ROOT:-$HOME/.pyenv}/shims:\$PATH\""

@@ -59,15 +59,17 @@ func (c gapChecker) finding(it inventory.Item, hasItem, top bool, line, where st
 }
 
 func uncheckedLines(files []inventory.File, covered map[string]bool, home string, live bool) []Finding {
-	c := gapChecker{scanned: map[string]bool{}, vars: dangling.DefinedValues(files), home: home, live: live}
+	c := gapChecker{scanned: map[string]bool{}, home: home, live: live}
 	for _, f := range files {
 		c.scanned[f.Path] = true
 	}
+	byShell := map[bool]map[string]string{true: dangling.DefinedValues(files, true), false: dangling.DefinedValues(files, false)}
 	var out []Finding
 	for _, f := range files {
 		if f.Role == inventory.RoleOrphan {
 			continue
 		}
+		c.vars = byShell[dangling.IsBash(f)]
 		items := map[int]inventory.Item{}
 		for _, it := range f.Items {
 			items[it.Line] = it

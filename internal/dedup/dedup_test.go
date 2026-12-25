@@ -195,26 +195,24 @@ func TestRemovable(t *testing.T) {
 		winner, loser Occurrence
 		lines         []string
 		wantOK        bool
-		wantLine      int
 	}{
-		{"source reads the var in between", at("ZSH", 3), at("ZSH", 1), lines, false, 2},
-		{"loser line runs a command", at("EDITOR", 6), at("EDITOR", 4), lines, false, 4},
-		{"only definitions and comments between", at("PAGER", 10), at("PAGER", 7), lines, true, 0},
-		{"plain command between", at("A", 13), at("A", 11), lines, false, 12},
+		{"source reads the var in between", at("ZSH", 3), at("ZSH", 1), lines, false},
+		{"loser line runs a command", at("EDITOR", 6), at("EDITOR", 4), lines, false},
+		{"only definitions and comments between", at("PAGER", 10), at("PAGER", 7), lines, true},
+		{"plain command between", at("A", 13), at("A", 11), lines, false},
 		{
 			"other startup files run between",
 			Occurrence{File: "/z/.zlogin", Name: "X", Line: 1, TopLevel: true},
 			Occurrence{File: "/z/.zprofile", Name: "X", Line: 1, TopLevel: true},
-			nil, false, 0,
+			nil, false,
 		},
-		{"not overridden", at("PAGER", 10), Occurrence{File: "/z/.zshrc", Name: "PAGER", Line: 7}, lines, false, 0},
-		{"lines missing", at("PAGER", 10), at("PAGER", 7), nil, false, 0},
+		{"not overridden", at("PAGER", 10), Occurrence{File: "/z/.zshrc", Name: "PAGER", Line: 7}, lines, false},
+		{"lines missing", at("PAGER", 10), at("PAGER", 7), nil, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			b, ok := Removable(tc.winner, tc.loser, tc.lines)
-			if ok != tc.wantOK || b.Line != tc.wantLine {
-				t.Errorf("Removable = %+v, %v; want line %d, %v", b, ok, tc.wantLine, tc.wantOK)
+			if ok := Removable(tc.winner, tc.loser, tc.lines); ok != tc.wantOK {
+				t.Errorf("Removable = %v, want %v", ok, tc.wantOK)
 			}
 		})
 	}
@@ -289,13 +287,13 @@ func TestRemovable_WinnerReadsTheOldValue(t *testing.T) {
 	at := func(name string, line int) Occurrence {
 		return Occurrence{File: "/z/.zshrc", Name: name, Line: line, TopLevel: true}
 	}
-	if _, ok := Removable(at("FOO", 2), at("FOO", 1), lines); ok {
+	if ok := Removable(at("FOO", 2), at("FOO", 1), lines); ok {
 		t.Error("FOO=1 is read by the next line; deleting it changes FOO")
 	}
-	if _, ok := Removable(at("ll", 4), at("ll", 3), lines); ok {
+	if ok := Removable(at("ll", 4), at("ll", 3), lines); ok {
 		t.Error("the later alias uses the earlier one")
 	}
-	if _, ok := Removable(at("BAR", 6), at("BAR", 5), lines); !ok {
+	if ok := Removable(at("BAR", 6), at("BAR", 5), lines); !ok {
 		t.Error("BAR=2 does not read BAR")
 	}
 }
@@ -334,5 +332,48 @@ func TestRedundantCopy(t *testing.T) {
 				t.Errorf("RedundantCopy = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestReduce(t *testing.T) {
+	at := func(line int) Occurrence {
+		return Occurrence{File: "/z/.zshrc", Name: "A", Line: line, TopLevel: true}
+	}
+	tests := []struct {
+		name  string
+		lines []string
+		rest  string
+		ok    bool
+	}{
+		{"whole line", []string{"export A=1", "export A=2"}, "", true},
+		{"second assignment stays", []string{"export A=1 B=2 # note", "export A=2"}, "export B=2 # note", true},
+		{"second assignment reads it", []string{"export A=1 B=$A", "export A=2"}, "", false},
+		{"command on the same line", []string{"A=1 touch x", "A=2"}, "", false},
+		{"command with its own variable between", []string{"A=1", "X=1 printenv", "A=2"}, "", false},
+		{"export flag would be lost", []string{"export A=1", "A=2"}, "", false},
+		{"HOME between changes ~", []string{"A=1", "HOME=/x", "A=2"}, "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rest, ok := Reduce(at(len(tc.lines)), at(1), tc.lines)
+			if rest != tc.rest || ok != tc.ok {
+				t.Errorf("Reduce = %q, %v; want %q, %v", rest, ok, tc.rest, tc.ok)
+			}
+		})
+	}
+}
+
+func TestRedundantCopy_NeedsTheSameEffect(t *testing.T) {
+	at := func(line int) Occurrence {
+		return Occurrence{File: "/z/.bashrc", Name: "A", Line: line, Value: "$B", TopLevel: true}
+	}
+	for name, lines := range map[string][]string{
+		"export flag":         {"A=$B", "C=$A", "export A=$B"},
+		"quotes":              {`export A="$B"`, "C=$A", "export A='$B'"},
+		"value changed since": {"export A=$B", "B=2", "export A=$B"},
+	} {
+		if RedundantCopy(at(1), at(3), lines) {
+			t.Errorf("%s: the later line is not a copy", name)
+		}
 	}
 }

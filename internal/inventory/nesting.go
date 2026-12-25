@@ -249,6 +249,17 @@ func EmbeddedLines(lines []string) []bool {
 	return out
 }
 
+func ProvenTopLevel(lines []string, n int) bool {
+	var s nesting
+	top := false
+	for i, line := range lines {
+		if t := s.topLevel(line); i == n-1 {
+			top = t
+		}
+	}
+	return top && s.balanced()
+}
+
 func TopLevelLines(lines []string) []bool {
 	var n nesting
 	out := make([]bool, len(lines))

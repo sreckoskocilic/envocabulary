@@ -174,7 +174,8 @@ Other:
 
 Exit status:
   0   ok
-  1   runtime error, or dangling / path --check found something
+  1   runtime error, a file dangling could not read, or
+      dangling / path --check found something
   2   usage error
 
 Warnings go to stderr, output to stdout.
@@ -296,8 +297,9 @@ Checks source/. targets, export/assign values and the paths in aliases that
 are absolute or start with ~/, $HOME/ or ${HOME}/. Colon lists are checked
 entry by entry, and -L/-I/-F compiler flags by their path. Other $VAR, $(...)
 and relative paths cannot be resolved statically and are skipped; PATH-like
-variables are left to envocabulary path. Exits 1 when anything is found, so
-it works as a check in scripts.
+variables are left to envocabulary path. A source line inside a block that
+tests for the file first is not reported. Exits 1 when anything is found or a
+file could not be read, so it works as a check in scripts.
 
 Flags:
   --orphans  also check zsh backup/variant files; with --bash, bash variants too
@@ -443,6 +445,9 @@ func runDangling(args []string, stdout, stderr io.Writer) int {
 	warnUnreadable(stderr, keep)
 
 	findings := dangling.Find(keep)
+	if len(findings) == 0 && slices.ContainsFunc(keep, func(f inventory.File) bool { return f.Err != nil }) {
+		return 1
+	}
 	if len(findings) == 0 {
 		fmt.Fprintln(stdout, "no dangling references found")
 		return 0
@@ -694,6 +699,15 @@ func helpReport(w io.Writer) {
 Usage:
   envocabulary report [--html] [--bash] [--static] [--demo]
 
+Actions:
+  delete    removing the whole line leaves the rest of the environment as it is
+  replace   only part of the line is unused; the note has the new line to paste
+  check     not provable from the files alone, you decide
+
+Values that look like secrets (names with TOKEN, SECRET, PASSWORD, API_KEY,
+known token formats) are shown as [hidden]; everything else is printed as is,
+so read the report before sharing it.
+
 Sections, only those with findings are printed; each row says what to do:
   Lines with no effect     a later line in the same file replaces them
                            before anything runs or reads them
@@ -756,22 +770,10 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 		return runDemo(pass, stdout, stderr)
 	}
 
-	files, err := inventory.Discover()
+	r, err := buildReport(stderr, *bash, *static)
 	if err != nil {
 		return die(stderr, err)
 	}
-	keep := inventory.FilterFiles(files, *bash || capture.DetectShell() == "bash", true)
-	slices.SortStableFunc(keep, func(a, b inventory.File) int {
-		return cmp.Compare(inventory.FileRank(a), inventory.FileRank(b))
-	})
-	warnUnreadable(stderr, keep)
-
-	var live *report.Live
-	if !*static {
-		live = collectLive(stderr, files)
-	}
-	r := report.BuildWithLive(keep, live)
-
 	if *htmlFlag {
 		name, f, err := createUniqueReport(r.Generated.Format("01_02_2006_15_04"))
 		if err != nil {
@@ -791,6 +793,24 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 		return die(stderr, err)
 	}
 	return 0
+}
+
+func buildReport(stderr io.Writer, bash, static bool) (report.Report, error) {
+	files, err := inventory.Discover()
+	if err != nil {
+		return report.Report{}, err
+	}
+	keep := inventory.FilterFiles(files, bash || capture.DetectShell() == "bash", true)
+	slices.SortStableFunc(keep, func(a, b inventory.File) int {
+		return cmp.Compare(inventory.FileRank(a), inventory.FileRank(b))
+	})
+	warnUnreadable(stderr, keep)
+
+	var live *report.Live
+	if !static {
+		live = collectLive(stderr, files)
+	}
+	return report.BuildWithLive(keep, live), nil
 }
 
 func collectLive(stderr io.Writer, files []inventory.File) *report.Live {

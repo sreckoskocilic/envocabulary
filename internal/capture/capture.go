@@ -65,7 +65,7 @@ func (t BashTracer) RawTrace() (string, error) {
 func runTrace(shell, ps4 string, baselineLists bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), traceTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-x", "-c", "exit")
+	cmd := exec.CommandContext(ctx, shell, traceArgs(shell, ps4)...) //nolint:gosec // fixed shells and scripts
 	cmd.Env = buildEnv(ps4, baselineLists)
 	stderr := &boundedWriter{max: maxTraceBytes}
 	cmd.Stderr = stderr
@@ -85,6 +85,20 @@ func runTrace(shell, ps4 string, baselineLists bool) (string, error) {
 		out = out[:i+1]
 	}
 	return out, fmt.Errorf("%s trace incomplete, shell exited early: %w", shell, err)
+}
+
+var geteuid = os.Geteuid
+
+const bashLoginFiles = `[ -r /etc/profile ] && . /etc/profile
+for f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r "$f" ] && { . "$f"; break; }; done
+exit 0`
+
+// Bash 4.4+ ignores PS4 from the environment when run as root, so it is set before the startup files.
+func traceArgs(shell, ps4 string) []string {
+	if shell == "bash" && geteuid() == 0 {
+		return []string{"--noprofile", "-l", "-i", "-c", "PS4='" + ps4 + "'; set -x\n" + bashLoginFiles}
+	}
+	return []string{"-l", "-i", "-x", "-c", "exit 0"}
 }
 
 type Tracer interface {

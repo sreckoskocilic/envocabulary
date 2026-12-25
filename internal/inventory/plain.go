@@ -1,6 +1,14 @@
 package inventory
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+var (
+	varNameRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	definedNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+)
 
 func IsPlainDefinition(line string) bool {
 	if line == "" || isBlank(line[0]) {
@@ -12,10 +20,107 @@ func IsPlainDefinition(line string) bool {
 	}
 	switch it.Kind {
 	case KindExport, KindAssign, KindAlias:
-		return runsNothing(line)
+		return runsNothing(line) && onlyDefines(line)
 	case KindFunction, KindSource:
 	}
 	return false
+}
+
+type Definition struct {
+	Prefix string
+	Words  []Word
+}
+
+type Word struct {
+	Text       string
+	Start, End int
+}
+
+func (w Word) Name() string {
+	name, _, _ := strings.Cut(w.Text, "=")
+	return name
+}
+
+// HOME and IFS change how other lines expand without being named there.
+var implicitNames = map[string]bool{"HOME": true, "IFS": true}
+
+func onlyDefines(line string) bool {
+	_, ok := ParseDefinition(line)
+	return ok
+}
+
+func ParseDefinition(line string) (Definition, bool) {
+	words := splitWords(line)
+	var d Definition
+	if len(words) > 0 && (words[0].Text == "export" || words[0].Text == "alias") {
+		d.Prefix = words[0].Text
+		words = words[1:]
+		for d.Prefix == "alias" && len(words) > 0 && strings.HasPrefix(words[0].Text, "-") {
+			d.Prefix += " " + words[0].Text
+			words = words[1:]
+		}
+	}
+	if len(words) == 0 {
+		return Definition{}, false
+	}
+	for _, w := range words {
+		name, _, ok := strings.Cut(w.Text, "=")
+		if !ok || implicitNames[name] || !definedNameRe.MatchString(name) {
+			return Definition{}, false
+		}
+		if !strings.HasPrefix(d.Prefix, "alias") && !varNameRe.MatchString(name) {
+			return Definition{}, false
+		}
+	}
+	d.Words = words
+	return d, true
+}
+
+func splitWords(line string) []Word {
+	var out []Word
+	depth, start := 0, -1
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if isBlank(c) && depth == 0 {
+			if start >= 0 {
+				out = append(out, Word{Text: line[start:i], Start: start, End: i})
+			}
+			start = -1
+			continue
+		}
+		if start < 0 {
+			if c == '#' {
+				return out
+			}
+			start = i
+		}
+		switch c {
+		case '\'', '"':
+			i = closingQuote(line, i)
+		case '\\':
+			i++
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+	}
+	if start >= 0 {
+		out = append(out, Word{Text: line[start:], Start: start, End: len(line)})
+	}
+	return out
+}
+
+func closingQuote(line string, open int) int {
+	for i := open + 1; i < len(line); i++ {
+		switch {
+		case line[i] == '\\' && line[open] == '"':
+			i++
+		case line[i] == line[open]:
+			return i
+		}
+	}
+	return len(line)
 }
 
 type plainScan struct {
@@ -55,7 +160,7 @@ func (s *plainScan) step(line string, i int) (next int, ok, done bool) {
 		return s.dollar(line, i)
 	case c == '}' && s.braces > 0:
 		s.braces--
-	case c == '=' && s.braces > 0:
+	case (c == '=' || c == '?') && s.braces > 0:
 		return i, false, false
 	case s.quote == '"':
 		if c == '"' {
@@ -70,7 +175,7 @@ func (s *plainScan) step(line string, i int) (next int, ok, done bool) {
 func (s *plainScan) dollar(line string, i int) (next int, ok, done bool) {
 	if i+1 < len(line) {
 		switch line[i+1] {
-		case '(':
+		case '(', '[', '\'':
 			return i, false, false
 		case '{':
 			s.braces++

@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "$1" = shellenv ] || exit 0
+echo "export HOMEBREW_PREFIX=\"/opt/homebrew\";"
+echo "export PATH=\"/usr/local/bin:\$PATH\";"

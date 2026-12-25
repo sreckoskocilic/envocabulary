@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "export FNM_DIR=\"${FNM_DIR:-$HOME/.fnm}\""

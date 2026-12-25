@@ -58,9 +58,9 @@ func TestBuild_NoEffect(t *testing.T) {
 		"export EMPTY=",
 	}, "\n")))
 	checkRows(t, r.NoEffect, map[string]string{
-		"/home/u/.zshrc:1": "delete | export PAGER=less | replaced by /home/u/.zshrc:4",
-		"/home/u/.zshrc:5": "delete | X=1 | replaced by /home/u/.zshrc:6",
-		"/home/u/.zshrc:7": "delete | export EMPTY= | replaced by /home/u/.zshrc:8",
+		"/home/u/.zshrc:1": "delete | export PAGER=less | PAGER is replaced by /home/u/.zshrc:4",
+		"/home/u/.zshrc:5": "delete | X=1 | X is replaced by /home/u/.zshrc:6",
+		"/home/u/.zshrc:7": "delete | export EMPTY= | EMPTY is replaced by /home/u/.zshrc:8",
 	})
 	if len(r.Multiple) != 0 {
 		t.Errorf("nothing left to review; got %+v", r.Multiple)
@@ -96,7 +96,7 @@ func TestBuild_Multiple(t *testing.T) {
 	checkRows(t, r.Multiple, map[string]string{
 		"/home/u/.zprofile:1": "check | export EDITOR=nvim | /home/u/.zlogin:1 is active: export EDITOR=nvim",
 		"/home/u/.zshrc:1":    `check | export ZSH="$HOME/.oh-my-zsh" | /home/u/.zshrc:3 is active: export ZSH="$HOME/.oh-my-zsh"`,
-		"/home/u/.zshrc:5":    "delete | export A=1 | same as /home/u/.zshrc:4, which stays",
+		"/home/u/.zshrc:4":    "check | export A=1 && echo hi | /home/u/.zshrc:5 is active: export A=1",
 		"/home/u/.zshrc:6":    "check | export JAVA_HOME=/old | /home/u/.zshrc:8 is active: export JAVA_HOME=/new",
 		"/home/u/.zshrc:9":    "check | mkcd() { | /home/u/.zshrc:12 is active",
 		"/home/u/.zshrc:15":   "check | MULTI=( | /home/u/.zshrc:18 is active: MULTI=(b)",
@@ -148,10 +148,10 @@ func TestBuildWithLive(t *testing.T) {
 		t.Fatal("expected Live")
 	}
 	wantPaths := []Finding{
-		{Action: "remove", Where: "/home/u/.zshrc:10", Line: "export GONE=y", Note: "/usr/bin is already earlier in the list"},
-		{Action: "delete", Where: "/home/u/.zshrc:5", Line: "source /home/u/.zprofile", Note: "loads /home/u/.zprofile a second time"},
+		{Action: "check", Where: "/home/u/.zshrc:10", Line: "export GONE=y", Note: "/usr/bin: already earlier in the list"},
+		{Action: "check", Where: "/home/u/.zshrc:5", Line: "source /home/u/.zprofile", Note: "loads /home/u/.zprofile a second time in a login shell; other shells may need this line"},
 		{Action: "check", Where: "/home/u/.zshrc:11", Note: "this line runs twice"},
-		{Action: "remove", Where: "/home/u/.zshrc:9", Line: "echo $GONE", Note: "/gone does not exist"},
+		{Action: "check", Where: "/home/u/.zshrc:9", Line: "echo $GONE", Note: "/gone: does not exist; it can go if you no longer need it"},
 	}
 	if len(r.Paths) != len(wantPaths) {
 		t.Fatalf("paths = %+v", r.Paths)
@@ -337,7 +337,7 @@ func TestBuild_MissingFiles(t *testing.T) {
 	})
 	checkRows(t, Build(files).Missing, map[string]string{
 		dir + "/.zshrc:1": "delete | source " + dir + "/gone.zsh | " + dir + "/gone.zsh does not exist",
-		dir + "/.zshrc:2": "fix or delete | export JAVA_HOME=" + dir + "/old-jdk | " + dir + "/old-jdk does not exist",
+		dir + "/.zshrc:2": "check | export JAVA_HOME=" + dir + "/old-jdk | " + dir + "/old-jdk does not exist",
 	})
 }
 
@@ -535,7 +535,7 @@ func TestBuild_RepeatedEvals(t *testing.T) {
 		"/home/u/.zshrc", g+"\n[ -x /b ] && "+g+"\n",
 	)
 	checkRows(t, Build(files).Multiple, map[string]string{
-		"/home/u/.zprofile:4": "delete | " + g + " | same eval as /home/u/.zprofile:1",
+		"/home/u/.zprofile:4": "check | " + g + " | same eval as /home/u/.zprofile:1",
 		"/home/u/.zprofile:6": "check | " + g + " | same eval as /home/u/.zprofile:4",
 		"/home/u/.zprofile:8": "check | " + g + " | same eval as /home/u/.zprofile:6",
 		"/home/u/.zshrc:1":    "check | " + g + " | same eval as /home/u/.zprofile:8",
@@ -574,10 +574,9 @@ func TestBuild_EvalOverrides(t *testing.T) {
 		{File: "/home/u/.zshrc", Line: 2, Name: "HOMEBREW_PREFIX"},
 	}
 	r := BuildWithLive(files, &Live{Trace: trace})
-	checkRows(t, r.NoEffect, map[string]string{
-		"/home/u/.zprofile:1": "delete | export HOMEBREW_PREFIX=/old | replaced by eval at /home/u/.zprofile:2",
-		"/home/u/.zshrc:1":    "delete | export HOMEBREW_CELLAR=/c2 | replaced by eval at /home/u/.zshrc:2",
-	})
+	if len(r.NoEffect) != 0 {
+		t.Errorf("an eval may read what it replaces; got %+v", r.NoEffect)
+	}
 	got := rows(r.Multiple)
 	if got["/home/u/.zprofile:3"] != "check | export HOMEBREW_CELLAR=/mine | eval at /home/u/.zshrc:2 sets it later and wins" {
 		t.Errorf("zprofile:3 = %q", got["/home/u/.zprofile:3"])
@@ -600,21 +599,16 @@ func TestBuild_EvalOverrides(t *testing.T) {
 	}
 }
 
-func TestQuietBetween(t *testing.T) {
-	lines := []string{"a", "", "# c", "export X=1", "b"}
-	if !quietBetween(lines, 1, 4) {
-		t.Error("blank and comment lines are quiet")
-	}
-	if quietBetween(lines, 1, 5) {
-		t.Error("a definition in between can change what the second eval prints")
-	}
-}
-
 func TestAliasCommand(t *testing.T) {
 	cases := map[string]string{
 		"kubectl":              "kubectl",
 		"ls -la":               "ls",
 		"sudo git status":      "git",
+		"sudo -u postgres ls":  "ls",
+		"sudo -Eu root id":     "id",
+		"sudo --user root id":  "",
+		"command -p ls":        "ls",
+		"env -u FOO tool":      "tool",
 		"EDITOR=vim nvim":      "nvim",
 		"env FOO=1 tool":       "tool",
 		"noglob command curl":  "curl",
@@ -643,6 +637,62 @@ func TestMissingCommands(t *testing.T) {
 	live := &Live{Role: inventory.RoleCanonicalZsh, Commands: map[string]string{"kubectl": "none", "ls": "command", "bashonly": "none"}}
 	r := BuildWithLive(files, live)
 	checkRows(t, r.Missing, map[string]string{
-		"/home/u/.zshrc:1": "fix or delete | alias k=kubectl | kubectl: command not found",
+		"/home/u/.zshrc:1": "check | alias k=kubectl | kubectl: command not found",
 	})
+}
+
+func TestBuild_SourceDeletedOnlyWhenPlain(t *testing.T) {
+	r := Build(parseFiles(t, "/h/.zshrc", strings.Join([]string{
+		"source /gone/a", ". '/gone/b' # old", "source /gone/c || true", "source /gone/d", "echo $?",
+		"D=/gone", "source $D/e", "f() {", "source /gone/g", "}",
+	}, "\n")))
+	got := map[string]string{}
+	for _, f := range r.Missing {
+		got[strings.TrimPrefix(f.Where, "/h/.zshrc:")] = f.Action
+	}
+	for line, want := range map[string]string{"1": "delete", "2": "delete", "3": "check", "4": "check", "7": "check", "9": "check"} {
+		if got[line] != want {
+			t.Errorf("line %s: %q, want %q", line, got[line], want)
+		}
+	}
+}
+
+func TestWithoutDirs(t *testing.T) {
+	cases := []struct {
+		line, dir, want string
+		ok              bool
+	}{
+		{`export PATH="$HOME/bin:/gone:$PATH" # x`, "/gone", `export PATH="$HOME/bin:$PATH" # x`, true},
+		{"PATH=$PATH:~/gone", "/h/gone", "", true},
+		{`PATH="$PATH:~/gone"`, "/h/gone", "", false},
+		{"PATH=/gone", "/gone", "", false},
+		{"PATH=/gone:/a:/gone", "/gone", "", false},
+		{`PATH="/gone${PATH:+:$PATH}"`, "/gone", "", false},
+		{"PATH=$X:/a:$PATH", "/gone", "", false},
+		{"  PATH=/gone:$PATH", "/gone", "", false},
+		{"path=(/gone $path)", "/gone", "", false},
+	}
+	for _, tc := range cases {
+		if got, ok := withoutDirs([]string{tc.line}, 1, []string{tc.dir}, "/h"); got != tc.want || ok != tc.ok {
+			t.Errorf("%q: got %q, %v", tc.line, got, ok)
+		}
+	}
+}
+
+func TestMask(t *testing.T) {
+	for in, want := range map[string]string{
+		`export GITHUB_TOKEN="a b" X=1`:           "export GITHUB_TOKEN=[hidden] X=1",
+		"export NOTE=ghp_abcdefgh1234":            "export NOTE=[hidden]",
+		"alias c='curl -H \"Bearer abcdefghij\"'": "alias c='curl -H \"Bearer [hidden]\"'",
+		"export DB=postgres://me:pw@host/db":      "export DB=postgres://me:[hidden]@host/db",
+		"export EDITOR=vim":                       "export EDITOR=vim",
+	} {
+		if got := mask(in); got != want {
+			t.Errorf("mask(%q) = %q, want %q", in, got, want)
+		}
+	}
+	r := Build(parseFiles(t, "/h/.zshrc", "export API_KEY=one\necho\nexport API_KEY=two\n"))
+	if out := r.Multiple[0].Line + r.Multiple[0].Note; strings.Contains(out, "one") || strings.Contains(out, "two") {
+		t.Errorf("secret shown: %s", out)
+	}
 }

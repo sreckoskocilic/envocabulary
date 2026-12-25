@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sreckoskocilic/envocabulary/internal/inventory"
@@ -40,7 +41,7 @@ func TestTargets(t *testing.T) {
 		{inventory.KindFunction, "", nil, Resolved},
 	}
 	for _, tc := range tests {
-		got, u := Targets(tc.kind, tc.value)
+		got, u := TargetsWith(tc.kind, tc.value, nil)
 		var paths []string
 		for _, g := range got {
 			paths = append(paths, g.Path)
@@ -300,7 +301,47 @@ func TestFind_ResolvesUserVariables(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if _, u := TargetsWith(inventory.KindExport, "$SELF/x", DefinedValues(files)); u != UsesVariable {
+	if _, u := TargetsWith(inventory.KindExport, "$SELF/x", DefinedValues(files, false)); u != UsesVariable {
 		t.Errorf("a self-referencing value stays unresolved; got %q", u)
+	}
+}
+
+func parse(t *testing.T, path string, role inventory.Role, lines ...string) inventory.File {
+	t.Helper()
+	items, parsed, err := inventory.ParseLines(strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inventory.File{Path: path, Role: role, Items: items, Lines: parsed}
+}
+
+func TestFind_NoFalseAlarms(t *testing.T) {
+	f := parse(t, "/z/.bashrc", inventory.RoleCanonicalBash,
+		"export A=/usr; echo hi",
+		"export B=/usr&&true",
+		"alias logs='ls /tmp/*.log'",
+		`alias aw="awk '/foo/ {print}'"`,
+		"alias out='date > /gone/out.txt'",
+		"if [ -f ~/gone.sh ]; then",
+		"  . ~/gone.sh",
+		"fi",
+		"D=/gone",
+		"[ -d /usr ] && D=/usr",
+		"source $D/x",
+	)
+	for _, got := range Find([]inventory.File{f}) {
+		if got.Name != "D" {
+			t.Errorf("unexpected %+v", got)
+		}
+	}
+}
+
+func TestDefinedValues_PerShell(t *testing.T) {
+	files := []inventory.File{
+		parse(t, "/z/.zshrc", inventory.RoleCanonicalZsh, "D=/zsh"),
+		parse(t, "/z/.bashrc", inventory.RoleCanonicalBash, "D=/bash", "E=1", "E=2"),
+	}
+	if z, b := DefinedValues(files, false), DefinedValues(files, true); z["D"] != "/zsh" || b["D"] != "/bash" || len(b) != 1 {
+		t.Errorf("zsh %v, bash %v", z, b)
 	}
 }

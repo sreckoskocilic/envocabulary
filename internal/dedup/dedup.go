@@ -108,80 +108,90 @@ func shellScope(path string) string {
 	return path
 }
 
-type Blocker struct {
-	File string
-	Line int
-	Text string
+func Removable(winner, loser Occurrence, lines []string) bool {
+	rest, ok := Reduce(winner, loser, lines)
+	return ok && rest == ""
 }
 
-func Removable(winner, loser Occurrence, lines []string) (Blocker, bool) {
-	if !Overrides(winner, loser) {
-		return Blocker{}, false
+// Reduce returns what must stay of the loser line; "" means the whole line can go.
+func Reduce(winner, loser Occurrence, lines []string) (string, bool) {
+	if !Overrides(winner, loser) || !ordered(loser, winner, lines) {
+		return "", false
 	}
-	if winner.File != loser.File {
-		return Blocker{}, false
+	raw := lines[loser.Line-1]
+	own, ok := definition(raw)
+	if !ok {
+		return "", false
 	}
-	if loser.Line < 1 || loser.Line >= winner.Line || winner.Line > len(lines) {
-		return Blocker{}, false
+	win, ok := definition(lines[winner.Line-1])
+	if !ok || own.Prefix != win.Prefix || readsOwnName(lines[winner.Line-1], winner.Name) {
+		return "", false
 	}
-	if own := lines[loser.Line-1]; !inventory.IsPlainDefinition(own) {
-		return Blocker{File: loser.File, Line: loser.Line, Text: strings.TrimSpace(own)}, false
-	}
-	for n := loser.Line + 1; n < winner.Line; n++ {
-		line := lines[n-1]
-		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "#") {
-			continue
+	drop := -1
+	for i, w := range own.Words {
+		switch {
+		case w.Name() == loser.Name && drop < 0:
+			drop = i
+		case inventory.Mentions(w.Text, loser.Name):
+			return "", false
 		}
-		if !inventory.IsPlainDefinition(line) || inventory.Mentions(line, loser.Name) {
-			return Blocker{File: loser.File, Line: n, Text: t}, false
-		}
 	}
-	if w := lines[winner.Line-1]; readsOwnName(w, winner.Name) {
-		return Blocker{File: winner.File, Line: winner.Line, Text: strings.TrimSpace(w)}, false
+	if drop < 0 || !quiet(lines, loser.Line, winner.Line, func(line string) bool { return inventory.Mentions(line, loser.Name) }) {
+		return "", false
 	}
-	return Blocker{}, true
+	if len(own.Words) == 1 {
+		return "", true
+	}
+	w := own.Words[drop]
+	return raw[:w.Start] + strings.TrimLeft(raw[w.End:], " \t"), true
 }
 
 func RedundantCopy(first, later Occurrence, lines []string) bool {
-	if !Overrides(later, first) || first.File != later.File || first.Value != later.Value {
+	if !Overrides(later, first) || !ordered(first, later, lines) {
 		return false
 	}
-	if first.Line < 1 || first.Line >= later.Line || later.Line > len(lines) {
+	a, okA := definition(lines[first.Line-1])
+	b, okB := definition(lines[later.Line-1])
+	if !okA || !okB || a.Prefix != b.Prefix || len(a.Words) != 1 || len(b.Words) != 1 {
 		return false
 	}
-	if l := lines[later.Line-1]; !inventory.IsPlainDefinition(l) || readsOwnName(l, later.Name) {
+	word := b.Words[0].Text
+	if a.Words[0].Text != word || readsOwnName(word, later.Name) {
 		return false
 	}
-	for n := first.Line + 1; n < later.Line; n++ {
-		line := lines[n-1]
+	return quiet(lines, first.Line, later.Line, func(line string) bool {
+		d, _ := inventory.ParseDefinition(line)
+		for _, w := range d.Words {
+			if inventory.Mentions(word, w.Name()) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func definition(line string) (inventory.Definition, bool) {
+	if !inventory.IsPlainDefinition(line) {
+		return inventory.Definition{}, false
+	}
+	return inventory.ParseDefinition(line)
+}
+
+func ordered(first, later Occurrence, lines []string) bool {
+	return first.File == later.File && first.Line >= 1 && first.Line < later.Line && later.Line <= len(lines)
+}
+
+func quiet(lines []string, from, to int, touches func(string) bool) bool {
+	for _, line := range lines[from : to-1] {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "#") {
 			continue
 		}
-		if !inventory.IsPlainDefinition(line) || assigns(line, later.Name) {
+		if !inventory.IsPlainDefinition(line) || touches(line) {
 			return false
 		}
 	}
 	return true
-}
-
-func assigns(line, name string) bool {
-	for i := 0; ; {
-		j := strings.Index(line[i:], name+"=")
-		if j < 0 {
-			return false
-		}
-		start := i + j
-		if start == 0 || !isNameByte(line[start-1]) {
-			return true
-		}
-		i = start + 1
-	}
-}
-
-func isNameByte(c byte) bool {
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 func Accumulates(g Group, lines map[string][]string) bool {
@@ -213,7 +223,7 @@ func LoserSet(groups []Group, files []inventory.File) map[string]Occurrence {
 	for i := range groups {
 		g := groups[i]
 		for _, l := range g.Losers {
-			if _, ok := Removable(g.Winner, l, lines[l.File]); ok {
+			if Removable(g.Winner, l, lines[l.File]) {
 				out[Key(l.File, l.Line)] = g.Winner
 			}
 		}
@@ -230,8 +240,4 @@ func groupKind(k inventory.Kind) inventory.Kind {
 		return inventory.KindExport
 	}
 	return k
-}
-
-func SameShells(a, b string) bool {
-	return shellScope(a) == shellScope(b)
 }
