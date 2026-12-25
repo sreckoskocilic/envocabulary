@@ -54,6 +54,34 @@ func versionString() string {
 	return fmt.Sprintf("envocabulary %s (commit %s, built %s)", v, c, d)
 }
 
+// parseArgs also accepts flags after names; the flag package stops at the first name.
+func parseArgs(fs *flag.FlagSet, args []string, maxNames int) (code int, ok bool) {
+	var names []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); errors.Is(err, flag.ErrHelp) {
+			return 0, false
+		} else if err != nil {
+			return 2, false
+		}
+		left := fs.Args()
+		used := len(rest) - len(left)
+		if len(left) == 0 || used > 0 && rest[used-1] == "--" {
+			names = append(names, left...)
+			break
+		}
+		names = append(names, left[0])
+		rest = left[1:]
+	}
+	if maxNames >= 0 && len(names) > maxNames {
+		fmt.Fprintf(fs.Output(), "unexpected argument: %s\n", names[maxNames])
+		return 2, false
+	}
+	if err := fs.Parse(append([]string{"--"}, names...)); err != nil {
+		return 2, false
+	}
+	return 0, true
+}
+
 func warnShell(stderr io.Writer, shellFlag string) {
 	if shellFlag != "" {
 		return
@@ -337,11 +365,10 @@ func helpClean(w io.Writer) {
 Usage:
   envocabulary clean [--full] FILE
 
-Strips commented-out code (# export FOO=..., # alias x=..., # source ...),
-decoration bars (# -----) and multi-line comment blocks of prose such as
-template boilerplate. Single-line comments and short section labels are kept.
-Multi-line prose you wrote yourself is also stripped: review the preview
-before redirecting. Never touches non-comment lines and never writes to FILE.
+Strips commented-out code (# export FOO=..., # alias x=..., # source ...)
+and decoration bars (# -----) that do not frame a heading. Every comment with
+text in it is kept, template boilerplate included. Never touches non-comment
+lines and never writes to FILE.
 
 Arguments:
   FILE         path to the shell config file (e.g. ~/.zshrc, ~/.bashrc)
@@ -365,8 +392,8 @@ func runCatalog(args []string, stdout, stderr io.Writer) int {
 	bash := fs.Bool("bash", false, "include bash config files")
 	lineNums := fs.Bool("n", false, "prefix each line with its line number")
 	dedupFlag := fs.Bool("dedup", false, "comment out lines overridden by a later writer")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	opts := catalog.Options{
@@ -386,8 +413,8 @@ func runDedup(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { helpDedup(stdout) }
 	bash := fs.Bool("bash", false, "include bash config files")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	files, err := inventory.Discover()
@@ -433,8 +460,8 @@ func runDangling(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { helpDangling(stdout) }
 	orphans := fs.Bool("orphans", false, "include orphan/backup files")
 	bash := fs.Bool("bash", false, "include bash config files")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	files, err := inventory.Discover()
@@ -498,8 +525,8 @@ func runLost(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { helpLost(stdout) }
 	bash := fs.Bool("bash", false, "include bash config files")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	files, err := inventory.Discover()
@@ -537,8 +564,8 @@ func runClean(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { helpClean(stdout) }
 	full := fs.Bool("full", false, "emit full cleaned content (default is dry-run preview of stripped lines)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 1); !ok {
+		return code
 	}
 	if fs.NArg() < 1 {
 		helpClean(stderr)
@@ -579,8 +606,8 @@ func runInventory(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { helpInventory(stdout) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	files, err := inventory.Discover()
@@ -756,8 +783,8 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 	bash := fs.Bool("bash", false, "include bash config files")
 	static := fs.Bool("static", false, "skip the live checks (PATH, current values)")
 	demo := fs.Bool("demo", false, "run the report on a built-in example config")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 	if *demo {
 		var pass []string
@@ -884,8 +911,8 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "emit JSON instead of grouped text")
 	showValues := fs.Bool("values", false, "include values in output (may expose secrets)")
 	shellFlag := fs.String("shell", "", "force tracer for a specific shell (zsh|bash); default auto-detects from $SHELL")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 0); !ok {
+		return code
 	}
 
 	tracer, err := capture.TracerForShell(*shellFlag)
@@ -922,8 +949,8 @@ func runExplain(args []string, stdout, stderr io.Writer) int {
 	showValues := fs.Bool("values", false, "include value and raw traced commands (may expose secrets)")
 	showChain := fs.Bool("chain", false, "show source chain (which file sourced the file that set the var)")
 	shellFlag := fs.String("shell", "", "force tracer for a specific shell (zsh|bash); default auto-detects from $SHELL")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, 1); !ok {
+		return code
 	}
 
 	if fs.NArg() < 1 {
@@ -1003,8 +1030,8 @@ func runPath(args []string, stdout, stderr io.Writer) int {
 	showChain := fs.Bool("chain", false, "show source chain")
 	checkExists := fs.Bool("check", false, "show only entries whose directory does not exist")
 	shellFlag := fs.String("shell", "", "force tracer (zsh|bash); default auto-detects from $SHELL")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseArgs(fs, args, -1); !ok {
+		return code
 	}
 
 	tracer, err := capture.TracerForShellBaseline(*shellFlag)

@@ -178,12 +178,7 @@ func showConfig(config map[string]string) string {
 
 func adviceHome(t *testing.T) string {
 	t.Helper()
-	// macOS bash 3.2 cuts trace prefixes at 99 bytes, too short for t.TempDir paths.
-	home, err := os.MkdirTemp("/tmp", "adv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := t.TempDir()
 	if err := os.CopyFS(home, os.DirFS("testdata/home")); err != nil {
 		t.Fatal(err)
 	}

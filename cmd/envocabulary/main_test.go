@@ -1668,3 +1668,29 @@ func TestRunDangling_UnreadableIsNotSuccess(t *testing.T) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestRun_ArgumentHandling(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stubCurrentEnv(t, map[string]string{"PATH": "/usr/bin", "EDITOR": "vim"}, nil)
+	cases := []struct {
+		args       []string
+		code       int
+		out, notes string
+	}{
+		{[]string{"scan", "-h"}, 0, "Usage:", ""},
+		{[]string{"report", "--help"}, 0, "Usage:", ""},
+		{[]string{"path", "PATH", "--json"}, 0, `"name": "PATH"`, ""},
+		{[]string{"explain", "EDITOR", "--values"}, 0, "vim", ""},
+		{[]string{"explain", "--", "EDITOR"}, 0, "EDITOR", ""},
+		{[]string{"explain", "EDITOR", "PAGER"}, 2, "", "unexpected argument: PAGER"},
+		{[]string{"dangling", "/x/.zshrc"}, 2, "", "unexpected argument: /x/.zshrc"},
+		{[]string{"path", "PATH", "--bogus"}, 2, "", "bogus"},
+	}
+	for _, tc := range cases {
+		var stdout, stderr bytes.Buffer
+		code := run(tc.args, &stdout, &stderr)
+		if code != tc.code || !strings.Contains(stdout.String(), tc.out) || !strings.Contains(stderr.String(), tc.notes) {
+			t.Errorf("%v: code %d, stdout %q, stderr %q", tc.args, code, stdout.String(), stderr.String())
+		}
+	}
+}

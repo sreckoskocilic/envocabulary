@@ -59,8 +59,12 @@ func (t ZshTracer) RawTrace() (string, error) {
 type BashTracer struct{ BaselineLists bool }
 
 func (t BashTracer) RawTrace() (string, error) {
-	return runTrace("bash", `+${BASH_SOURCE}:${LINENO}> ${FUNCNAME:-}> `, t.BaselineLists)
+	out, err := runTrace("bash", `+${BASH_SOURCE/#$HOME/@}:${LINENO}> ${FUNCNAME:-}> `, t.BaselineLists)
+	return homeMarkRe.ReplaceAllString(out, "${1}"+strings.ReplaceAll(os.Getenv("HOME"), "$", "$$")+"/"), err
 }
+
+// Bash 3.2 cuts an expanded PS4 at 99 bytes, so the home directory is traced as "@".
+var homeMarkRe = regexp.MustCompile(`(?m)^(\++)@/`)
 
 func runTrace(shell, ps4 string, baselineLists bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), traceTimeout)

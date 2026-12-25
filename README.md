@@ -80,7 +80,7 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
 | `lost` | definitions that exist only in backup files (`.zshrc.bak`, ...) |
 | `inventory` | config files found and what they define |
 | `catalog` | all config files in the order the shell reads them |
-| `clean [--full] FILE` | commented-out code and boilerplate a file could lose; prints, never writes |
+| `clean [--full] FILE` | commented-out code a file could lose; prints, never writes |
 
 `envocabulary <command> -h` for flags. Exit codes: 0 ok, 1 error, findings from `dangling` / `path --check`, or a file `dangling` could not read, 2 usage error.
 

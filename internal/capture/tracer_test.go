@@ -510,18 +510,14 @@ func TestCommandKinds(t *testing.T) {
 	}
 }
 
-func TestBashTracer_AsRoot(t *testing.T) {
+func TestBashTracer_LongHome(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not installed")
 	}
-	orig := geteuid
-	t.Cleanup(func() { geteuid = orig })
-	geteuid = func() int { return 0 }
-	home, err := os.MkdirTemp("/tmp", "env")
-	if err != nil {
+	home := filepath.Join(t.TempDir(), strings.Repeat("long", 20))
+	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(home) })
 	t.Setenv("HOME", home)
 	for name, content := range map[string]string{
 		".bash_profile": "export FROM_PROFILE=1\n. ~/.bashrc\n",
@@ -532,15 +528,20 @@ func TestBashTracer_AsRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	trace, err := TracedStartupWith(BashTracer{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, e := range trace {
-		got[e.Name] = fmt.Sprintf("%s:%d %d", filepath.Base(e.File), e.Line, len(e.Chain))
-	}
-	if got["FROM_PROFILE"] != ".bash_profile:1 0" || got["FROM_RC"] != ".bashrc:2 1" || got["NOT_READ"] != "" {
-		t.Errorf("got %v", got)
+	orig := geteuid
+	t.Cleanup(func() { geteuid = orig })
+	for _, uid := range []int{0, os.Geteuid()} {
+		geteuid = func() int { return uid }
+		trace, err := TracedStartupWith(BashTracer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, e := range trace {
+			got[e.Name] = fmt.Sprintf("%s:%d %d", strings.TrimPrefix(e.File, home), e.Line, len(e.Chain))
+		}
+		if got["FROM_PROFILE"] != "/.bash_profile:1 0" || got["FROM_RC"] != "/.bashrc:2 1" || got["NOT_READ"] != "" {
+			t.Errorf("uid %d: got %v", uid, got)
+		}
 	}
 }

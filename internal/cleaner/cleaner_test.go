@@ -24,9 +24,9 @@ func TestClean(t *testing.T) {
 			"# ---------\n# env vars\n# ---------\nexport FOO=1\n",
 		},
 		{
-			"multi-line prose block stripped",
+			"prose kept, commented-out code in it stripped",
 			"# If you come from bash you might have to change your $PATH.\n# export PATH=$HOME/bin:/usr/local/bin:$PATH\nexport FOO=1\n",
-			"export FOO=1\n",
+			"# If you come from bash you might have to change your $PATH.\nexport FOO=1\n",
 		},
 		{
 			"commented-out code stripped even as single line",
@@ -39,7 +39,7 @@ func TestClean(t *testing.T) {
 			"#!/usr/bin/env zsh\nexport FOO=1\n",
 		},
 		{
-			"oh-my-zsh template style block stripped",
+			"oh-my-zsh template keeps its prose, loses its commented setting",
 			strings.Join([]string{
 				`# Set name of the theme to load --- if set to "random", it will`,
 				`# load a theme from ~/.oh-my-zsh/themes/`,
@@ -48,7 +48,13 @@ func TestClean(t *testing.T) {
 				`ZSH_THEME="agnoster"`,
 				``,
 			}, "\n"),
-			`ZSH_THEME="agnoster"` + "\n",
+			strings.Join([]string{
+				`# Set name of the theme to load --- if set to "random", it will`,
+				`# load a theme from ~/.oh-my-zsh/themes/`,
+				`# Optionally, if you set this to "random", you can set a list`,
+				`ZSH_THEME="agnoster"`,
+				``,
+			}, "\n"),
 		},
 		{
 			"label kept when its commented-out code is stripped",
@@ -56,9 +62,9 @@ func TestClean(t *testing.T) {
 			"# Aliases\nalias la='ls -a'\n",
 		},
 		{
-			"boilerplate prose still stripped with its commented-out code",
+			"one prose line above commented-out code kept",
 			"# Uncomment the following line to use case-sensitive completion.\n# CASE_SENSITIVE=\"true\"\nexport FOO=1\n",
-			"export FOO=1\n",
+			"# Uncomment the following line to use case-sensitive completion.\nexport FOO=1\n",
 		},
 		{
 			"real code is always kept",
@@ -162,25 +168,6 @@ func TestClean_PreservesNoTrailingNewline(t *testing.T) {
 	}
 }
 
-func TestLooksLikeLabel(t *testing.T) {
-	cases := map[string]bool{
-		"aliases":                 true,
-		"env vars":                true,
-		"five word label here ok": true, // 5 fields
-		"this section configures development environment":            true,  // 6 fields, <=8
-		"section header for the development environment config area": true,  // 8 fields
-		"this has nine words which is too many for a label":          false, // 9 fields, >8
-		"sentence ending in period.":                                 false,
-		strings.Repeat("x", 81):                                      false, // too long
-		"":                                                           true,  // 0 fields, treated as label
-	}
-	for in, want := range cases {
-		if got := looksLikeLabel(in); got != want {
-			t.Errorf("looksLikeLabel(%q) = %v, want %v", in, got, want)
-		}
-	}
-}
-
 type errReader struct{ err error }
 
 func (e *errReader) Read([]byte) (int, error) { return 0, e.err }
@@ -234,14 +221,15 @@ func TestBlockKeep_MultiLineWithCommentedCode(t *testing.T) {
 	}
 }
 
-func TestBlockKeep_MultiLineProseNoLabel(t *testing.T) {
+func TestBlockKeep_MultiLineProseKept(t *testing.T) {
 	block := []lineInfo{
-		{isComment: true, inner: "If you come from bash you might have to change things."},
-		{isComment: true, inner: "This is another long explanation that is definitely prose."},
+		{isComment: true, inner: "My notes about the work laptop, do not lose these."},
+		{isComment: true, inner: ""},
+		{isComment: true, inner: "The VPN needs this set before anything else runs."},
 	}
 	for i, k := range blockKeep(block) {
-		if k {
-			t.Errorf("line %d: multi-line prose without a label should be stripped", i)
+		if !k {
+			t.Errorf("line %d: prose may be the user's own and stays", i)
 		}
 	}
 }

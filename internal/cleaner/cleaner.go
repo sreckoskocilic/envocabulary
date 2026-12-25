@@ -133,55 +133,22 @@ func Clean(r io.Reader) (string, Stats, error) {
 }
 
 func blockKeep(block []lineInfo) []bool {
-	keep := make([]bool, len(block))
-	var prose []int
-	for i, li := range block {
-		if !isCommentedCode(li.inner) {
-			prose = append(prose, i)
+	hasText := false
+	for _, li := range block {
+		t := strings.TrimSpace(li.inner)
+		if (t != "" || len(block) == 1) && !isDecoration(t) && !isCommentedCode(t) {
+			hasText = true
 		}
 	}
-	if len(prose) == 0 {
-		return keep
-	}
-	var k bool
-	if len(block) == 1 {
-		k = !isDecoration(strings.TrimSpace(block[0].inner))
-	} else {
-		k = keepProseBlock(block, prose)
-	}
-	for _, i := range prose {
-		keep[i] = k
+	keep := make([]bool, len(block))
+	for i, li := range block {
+		keep[i] = hasText && !isCommentedCode(li.inner)
 	}
 	return keep
 }
 
-func keepProseBlock(block []lineInfo, idx []int) bool {
-	sawLabel := false
-	for _, i := range idx {
-		s := strings.TrimSpace(block[i].inner)
-		if s == "" || isDecoration(s) {
-			continue
-		}
-		if !looksLikeLabel(s) {
-			return false
-		}
-		sawLabel = true
-	}
-	return sawLabel
-}
-
 func isDecoration(s string) bool {
 	return decorationRe.MatchString(s)
-}
-
-func looksLikeLabel(s string) bool {
-	if len(s) > 80 {
-		return false
-	}
-	if strings.HasSuffix(s, ".") {
-		return false
-	}
-	return len(strings.Fields(s)) <= 8
 }
 
 func isCommentedCode(s string) bool {
