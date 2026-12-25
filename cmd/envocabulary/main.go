@@ -33,7 +33,12 @@ var (
 )
 
 func versionString() string {
-	v, c, d := version, commit, date
+	v, c, d := buildInfo()
+	return fmt.Sprintf("envocabulary %s (commit %s, built %s)", v, c, d)
+}
+
+func buildInfo() (v, c, d string) {
+	v, c, d = version, commit, date
 	if v == "dev" {
 		if bi, ok := debug.ReadBuildInfo(); ok {
 			if bi.Main.Version != "" && bi.Main.Version != "(devel)" {
@@ -51,7 +56,7 @@ func versionString() string {
 			}
 		}
 	}
-	return fmt.Sprintf("envocabulary %s (commit %s, built %s)", v, c, d)
+	return v, c, d
 }
 
 // parseArgs also accepts flags after names; the flag package stops at the first name.
@@ -193,7 +198,7 @@ Static files (the dotfiles in $HOME and their backup variants):
       Comment lines that would be stripped; --full prints the cleaned file.
 
   report [--html] [--bash] [--static] [--demo]
-      What to clean up, and what could not be checked (also traces a login shell).
+      What to clean up, and what could not be checked.
 
 Other:
   -V, --version, version
@@ -219,15 +224,14 @@ Usage:
   envocabulary scan [--json] [--values] [--shell SHELL]
   envocabulary [--json] [--values]                (scan is the default command)
 
-Origins: shell-file (file:line from tracing a login shell), direnv, terminal,
-ssh, launchd, system, deferred-list-var (PATH-like; use envocabulary path),
-unknown.
+Origins: shell-file (with file:line), direnv, terminal, ssh, launchd, system,
+deferred-list-var (PATH-like; use envocabulary path), unknown.
 
 Flags:
   --json          emit JSON: [{name, value?, origin, source?, notes?}]
   --values        include values (may expose secrets); text output truncates
                   them to 60 characters, --json prints them whole
-  --shell SHELL   force tracer (zsh|bash); default: bash if $SHELL is bash,
+  --shell SHELL   zsh or bash; default: bash if $SHELL is bash,
                   otherwise zsh
 
 Examples:
@@ -257,7 +261,7 @@ Flags:
                   writers: [{file, line, name, raw?, chain?}], notes?}
   --values        include value and raw assignment lines (may expose secrets)
   --chain         show source chain (which file sourced the file that set the var)
-  --shell SHELL   force tracer (zsh|bash); default: bash if $SHELL is bash,
+  --shell SHELL   zsh or bash; default: bash if $SHELL is bash,
                   otherwise zsh
 
 Examples:
@@ -277,8 +281,8 @@ Usage:
 
 Scans $HOME only: .zshenv .zprofile .zshrc .zlogin .zlogout .bashrc
 .bash_profile .bash_login .profile, plus variants of those names (NAME.*,
-NAME_*, NAME-*, e.g. .zshrc.backup) as orphans. $ZDOTDIR, ~/.config/zsh, /etc and files you
-source are not scanned. Counts cover exports, assigns, aliases, functions and
+NAME_*, NAME-*, e.g. .zshrc.backup) as orphans. $ZDOTDIR, ~/.config/zsh, /etc
+and files you source are not scanned. Counts cover exports, assigns, aliases, functions and
 source lines; one definition per line.
 
 Examples:
@@ -299,12 +303,11 @@ a header with its path. A login bash reads only the first of .bash_profile,
 file could not be read; the output is then incomplete.
 
 Flags:
-  --orphans       also include zsh backup/variant files (.zshrc.backup, ...); with --bash, bash variants too. Never annotated by --dedup
+  --orphans       also include zsh backup/variant files (.zshrc.backup, ...);
+                  with --bash, bash variants too
   --bash          also include .bashrc / .bash_profile / .bash_login / .profile
   -n              prefix each line with its source line number
-  --dedup         comment out lines overridden by a later writer in the same
-                  file, outside any function or block, with nothing but plain
-                  definitions between them, annotated as:
+  --dedup         mark lines a later line in the same file makes useless:
                   # [overridden by file:line] ...
 
 Examples:
@@ -322,13 +325,10 @@ func helpDangling(w io.Writer) {
 Usage:
   envocabulary dangling [--orphans] [--bash]
 
-Checks source/. targets, export/assign values and the paths in aliases that
-are absolute or start with ~/, $HOME/ or ${HOME}/. Colon lists are checked
-entry by entry, and -L/-I/-F compiler flags by their path. Other $VAR, $(...)
-and relative paths cannot be resolved statically and are skipped; PATH-like
-variables are left to envocabulary path. A source line inside a block that
-tests for the file first is not reported. Exits 1 when anything is found or a
-file could not be read, so it works as a check in scripts.
+Checks files you source and paths in exports, assignments and aliases.
+Relative paths and paths built from $(...) or variables other than $HOME are
+skipped; for PATH-like variables use envocabulary path. Exits 1 when anything
+is found or a file could not be read, so it works as a check in scripts.
 
 Flags:
   --orphans  also check zsh backup/variant files; with --bash, bash variants too
@@ -347,9 +347,8 @@ Usage:
   envocabulary dedup [--bash]
 
 Groups definitions of the same name within and across the config files the
-shell actually reads; the last one in login order wins. Backup/variant files
-are never grouped (they are not executed), see lost for those. .zlogout is
-skipped for the same reason.
+shell reads; the last one in login order wins. Backup/variant files and
+.zlogout are left out; see lost for the backups.
 
 Flags:
   --bash     include bash config files
@@ -509,8 +508,7 @@ Usage:
   envocabulary lost [--bash]
 
 Scans orphan/backup config files (.zshrc.backup, .zprofile.old, ...) for
-definitions whose name does not appear in any file the shell reads. export and
-plain assignment of the same name count as one definition.
+definitions whose name does not appear in any file the shell reads.
 
 Flags:
   --bash  include bash config files
@@ -731,8 +729,8 @@ Actions:
   delete    removing the whole line leaves the rest of the environment as it is
   replace   only part of the line is unused; the note has the new line to paste
   check     not provable from the files alone, you decide
-  skipped   loads a third-party tool (Oh My Zsh, nvm, ...) or is a zsh
-            fpath=(...) list; not checked, nothing to do
+  skipped   third-party tool (Oh My Zsh, nvm, ...) or a zsh fpath=(...) list;
+            nothing to do
 
 Values that look like secrets (names with TOKEN, SECRET, PASSWORD, API_KEY,
 known token formats) are shown as [hidden]; everything else is printed as is,
@@ -750,26 +748,23 @@ Sections, only those with findings are printed; each row says what to do:
   commands                 whose target does not exist, and aliases whose
                            command your shell does not know
   Not checked              lines none of the checks above could cover (a
-                           sourced file, an eval with --static, a path built
-                           from a variable, a form the parser does not read),
+                           sourced file, a path built from a variable, ...),
                            with why; look at them yourself
 
-PATH and the active values come from tracing a login shell, like
-scan and path; --static skips that. A file that cannot be read is named at the
-top; the report is then incomplete. Backup files are not loaded by the shell
-and are left out; see lost for those.
+A file that cannot be read is named at the top; the report is then incomplete.
+Backup files are left out; see lost for those.
+
+In a terminal, report tells you when a newer version is out.
+ENVOCABULARY_NO_UPDATE_CHECK=1 or --static turns that off.
 
 Flags:
   --html   write the report to MM_DD_YYYY_HH_MM.html in the current directory,
-           mode 0600, and print the file name; a taken name gets a -2, -3, ...
-           suffix, nothing is overwritten
+           and print the file name; nothing is overwritten
   --bash   include bash config files (automatic when $SHELL is bash)
            a login bash reads only the first of .bash_profile, .bash_login
            and .profile that exists; the report checks all of them
-  --static skip the live checks; only the files are read
-  --demo   run on a built-in example config with findings in every section;
-           it is unpacked to a temporary directory, removed afterwards, and
-           your own files are not read (needs zsh)
+  --static check only the files, not the running shell
+  --demo   run on a built-in example config instead of your files (needs zsh)
 
 Examples:
   envocabulary report
@@ -800,6 +795,11 @@ func runReport(args []string, stdout, stderr io.Writer) int {
 			pass = append(pass, "--static")
 		}
 		return runDemo(pass, stdout, stderr)
+	}
+
+	if !*static {
+		current, _, _ := buildInfo()
+		defer startUpdateCheck(current, stderr)()
 	}
 
 	r, err := buildReport(stderr, *bash, *static)
@@ -999,13 +999,9 @@ func helpPath(w io.Writer) {
 Usage:
   envocabulary path [--json] [--chain] [--check] [--shell SHELL] [VARNAME...]
 
-Shows where each entry in PATH, MANPATH, FPATH, etc. was introduced by
-replaying the login shell with the list variables reset. zsh array writes
-(path=(...), fpath=(...)) count; appends and subscripts (fpath+=(...),
-fpath[1,0]=...) are not traced. Entries the seed provides (/usr/bin /bin
-/usr/sbin /sbin for PATH, zsh's built-in fpath for FPATH) or that were already
-in the env before login show as inherited, and so do entries added by an append
-that is not traced: inherited does not prove your files did not add it.
+Shows which file and line added each entry in PATH, MANPATH, FPATH, etc.
+Entries that no line is known to add show as inherited: system defaults, but
+also entries your files add with path+=(...) or fpath+=(...).
 
 Arguments:
   VARNAME...      PATH MANPATH FPATH INFOPATH CDPATH DYLD_* (default: all present)
@@ -1014,9 +1010,8 @@ Flags:
   --json          emit JSON: [{name, entries: [{dir, file?, line?, chain?, exists?}]}]
   --chain         show source chain
   --check         show only entries whose directory does not exist and exit 1 if
-                  any; their source is re-resolved against your dotfiles and
-                  /etc/paths, /etc/paths.d so it points at the line to edit
-  --shell SHELL   force tracer (zsh|bash); default: bash if $SHELL is bash,
+                  any
+  --shell SHELL   zsh or bash; default: bash if $SHELL is bash,
                   otherwise zsh
 
 Examples:

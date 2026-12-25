@@ -16,6 +16,8 @@ const (
 	minProseWidth = 24
 )
 
+func IsTerminal(f *os.File) bool { return ttyWidth(f) > 0 }
+
 var terminalWidth = func(w io.Writer) int {
 	if f, ok := w.(*os.File); ok {
 		if n := ttyWidth(f); n > 0 {

@@ -105,7 +105,7 @@ release:
   footer: |
     ## Install
 
-    See the [README](https://github.com/sreckoskocilic/envocabulary#install) for full instructions.
+    See the [README](https://github.com/sreckoskocilic/envocabulary#install-or-update) for full instructions.
 
     Quick install:
     ```bash

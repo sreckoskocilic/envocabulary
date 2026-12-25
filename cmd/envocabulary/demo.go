@@ -32,6 +32,7 @@ var runDemoShell = func(home, self string, args []string, stdout, stderr io.Writ
 		"TERM=" + os.Getenv("TERM"),
 		"COLUMNS=" + os.Getenv("COLUMNS"),
 		"USER=" + os.Getenv("USER"),
+		noUpdateCheckEnv + "=1",
 	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()

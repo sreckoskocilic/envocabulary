@@ -8,13 +8,13 @@ Find out where every variable in your shell came from, and what in your shell co
 
 Works with zsh and bash on macOS, Linux and FreeBSD.
 
-## Install
+## Install or update
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sreckoskocilic/envocabulary/main/install.sh | sh
 ```
 
-The installer verifies the checksum (and the cosign signature if `cosign` is installed). `sh -s -- --version vX.Y.Z` pins a version, `--bin-dir DIR` picks the destination. Binaries and Linux packages are on the [releases page](https://github.com/sreckoskocilic/envocabulary/releases/latest); `go install github.com/sreckoskocilic/envocabulary/cmd/envocabulary@latest` also works.
+Other options: [releases page](https://github.com/sreckoskocilic/envocabulary/releases/latest) or `go install github.com/sreckoskocilic/envocabulary/cmd/envocabulary@latest`.
 
 ## What to clean up: `report`
 
@@ -34,12 +34,10 @@ envocabulary report
 |---|---|---|---|
 | check | `~/.zprofile:2` | `export LDFLAGS="-L/usr/local/opt/icu4c/lib"` | /usr/local/opt/icu4c/lib does not exist |
 
-In the terminal these are boxed tables sized to the window.
-
 - `delete`: removing the whole line leaves the rest of your environment as it is
 - `replace`: only part of the line is unused; the note has the new line to paste
 - `check`: the files alone do not prove it is safe, you decide
-- `skipped`: loads a third-party tool such as Oh My Zsh or nvm, or is a zsh `fpath=(...)` list; not checked, nothing to do
+- `skipped`: third-party tool (Oh My Zsh, nvm, ...) or a zsh `fpath=(...)` list; nothing to do
 
 Values that look like secrets are shown as `[hidden]`; other values are printed, so read a report before sharing it.
 
@@ -47,7 +45,7 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
 
 - `--html` writes the report as a page in the current directory
 - `--demo` runs it on a built-in example config
-- `--static` reads only the files and skips tracing a login shell
+- `--static` checks only the files, not the running shell
 
 ## Where a variable came from
 
@@ -89,7 +87,7 @@ Sections, shown only when they have findings: lines with no effect, PATH, define
 ## Limits
 
 - The file checks read the standard dotfiles in `$HOME` (`.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`, `.zlogout`, `.bashrc`, `.bash_profile`, `.bash_login`, `.profile`) and their backup variants. Files you `source` are not read; the report lists them under "not checked".
-- Config moved elsewhere with `$ZDOTDIR` (e.g. `~/.config/zsh`) is not read, and the report does not mention it: "Nothing to clean up" says nothing about those files.
+- Config moved elsewhere with `$ZDOTDIR` (e.g. `~/.config/zsh`) is not read.
 - One assignment per line: `export EDITOR=vim VISUAL=vim` records `EDITOR` only.
-- Paths built from variables other than `$HOME` cannot be checked statically.
+- Paths built from variables other than `$HOME` are mostly not checked.
 - Not supported: fish, nu, csh/tcsh, PowerShell.
